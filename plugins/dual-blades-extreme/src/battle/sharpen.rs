@@ -1,0 +1,135 @@
+//! Frontier blade-polish stacks and their bonus at GU's melee physical-attack lookup.
+use super::{OWNER, Relaxed};
+use core::sync::atomic::AtomicU32;
+use mhfz_sdk::flavor;
+use mhgu_sdk::weapon::style::{
+    action::melee,
+    physical::{self, Rule, Scope},
+};
+
+static LEVEL: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+
+#[derive(Default)]
+pub(super) struct Polish {
+    pub(super) slot: usize,
+    // Keep the event count separate so a delayed peer snapshot can correct
+    // the first stack without duplicating a motion event or extending its timer.
+    stacks: u8,
+    bonus: bool,
+    peer_sigil: bool,
+    remaining: f32,
+    held: f32,
+}
+
+impl Polish {
+    pub fn active(&self) -> bool {
+        self.remaining > 0.
+    }
+
+    pub fn add_stack(&mut self) {
+        // FZ 811EE130, event 15: only the first 56/3 in a chain counts.
+        if self.stacks == 0 {
+            self.bonus = if self.slot == 0 {
+                flavor::enabled(flavor::BLADE_POLISH)
+            } else {
+                self.peer_sigil
+            };
+        }
+        self.stacks = (self.stacks + 1).min(4);
+        // Before the first activation the event only prepares a stack.
+        if self.active() {
+            self.publish();
+        }
+    }
+
+    fn publish(&self) {
+        let level = (self.stacks + u8::from(self.bonus)).min(4);
+        LEVEL[self.slot].store(u32::from(level), Relaxed);
+    }
+
+    pub(super) fn chain_bonus(&self) -> Option<bool> {
+        (self.stacks != 0).then_some(self.bonus)
+    }
+
+    pub(super) fn receive(&mut self, action: u8, weapon: u8) {
+        if weapon <= 1 {
+            self.peer_sigil = weapon != 0;
+        }
+        // The SDK validates the action and serial before accepting this bit.
+        if action <= 1 && self.stacks != 0 && self.bonus != (action != 0) {
+            self.bonus = action != 0;
+            if self.active() {
+                self.publish();
+            }
+        }
+    }
+
+    pub fn activate(&mut self, duration: f32) {
+        self.held = duration;
+        self.remaining = duration;
+        self.publish();
+    }
+
+    pub fn leave_action(&mut self) {
+        self.held = 0.;
+    }
+
+    pub unsafe fn tick(&mut self, actor: u32, elapsed: f32, drawn: bool, in_attack_chain: bool) {
+        // 81820BD4 skips the entire blade-polish update during hitstop.
+        if unsafe { melee::hitstop_active(actor) } {
+            return;
+        }
+        if drawn {
+            let next = (self.remaining - elapsed).max(self.held);
+            self.remaining = if next == 0. && self.active() && in_attack_chain {
+                // 8182000E restores one FZ tick when the timer expires in a weapon action.
+                2.
+            } else {
+                next
+            };
+        } else {
+            self.held = 0.;
+            self.remaining = 0.;
+        }
+        if self.stacks != 0 && (!drawn || !in_attack_chain) {
+            self.stacks = 0;
+            self.bonus = false;
+            LEVEL[self.slot].store(0, Relaxed);
+        }
+    }
+}
+
+pub(super) fn clear_active_level() {
+    LEVEL[0].store(0, Relaxed);
+}
+
+pub(super) fn active_level() -> u32 {
+    LEVEL[0].load(Relaxed)
+}
+
+unsafe extern "C" fn adjust(actor: u32, raw: i32) -> i32 {
+    let slot = if OWNER.load(Relaxed) == actor {
+        Some(0)
+    } else {
+        super::peer::slot_of(actor)
+    };
+    slot.map_or(raw, |slot| {
+        raw * (100 + 5 * LEVEL[slot].load(Relaxed) as i32) / 100
+    })
+}
+
+pub(super) unsafe fn install() {
+    static POWER: Rule = Rule {
+        scope: Scope::BladeSlots,
+        adjust,
+    };
+    if !unsafe { physical::bind(crate::STYLE_ID, &POWER) } {
+        forge::log::prelude::warn!("Extreme DB: physical power service unavailable");
+    }
+}
+
+impl Drop for Polish {
+    fn drop(&mut self) {
+        LEVEL[self.slot].store(0, Relaxed);
+    }
+}

@@ -1,0 +1,119 @@
+use mhfz_sdk::sound::Clock;
+use alloc::vec::Vec;
+use mhgu_sdk::{sync::Shared, weapon::style::{hunter, remote::Roster}};
+use mhgu_sdk::weapon::style::{
+    feedback::PadBank,
+    sound::{Bank, ContactSound, contact},
+};
+
+static BANKS: [Bank; 5] = [
+    Bank::new(c"sound\\se\\pl\\frontier_gl\\blade"),
+    Bank::new(c"sound\\se\\pl\\frontier_gl\\common"),
+    Bank::new(c"sound\\se\\pl\\frontier_gl\\weapon"),
+    Bank::new(cr"sound\se\pl\frontier_gl\voice_m"),
+    Bank::new(cr"sound\se\pl\frontier_gl\voice_f"),
+];
+pub(crate) static PAD: PadBank = PadBank::new(c"sound\\se\\pl\\frontier_gl\\feedback");
+
+const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_gl_sound.flse");
+
+struct Blast {
+    owner: u32,
+    area: u8,
+    remaining: f32,
+    cue: u8,
+    position: [f32; 3],
+}
+static BLASTS: Shared<Vec<Blast>> = Shared::new(Vec::new());
+
+pub(super) fn clear_blasts() {
+    BLASTS.with(Vec::clear);
+}
+
+pub(super) unsafe fn blast(owner: u32, ticks: u8, cue: u8, position: [f32; 3]) {
+    let area = unsafe { hunter::area(owner) };
+    BLASTS.with(|pending| pending.push(Blast {
+        owner, area, remaining: f32::from(ticks) * 2., cue, position,
+    }));
+}
+
+pub(super) unsafe fn advance(frames: f32, roster: Option<&Roster>, area: Option<u8>) {
+    BLASTS.with(|pending| pending.retain_mut(|blast| {
+        if area != Some(blast.area)
+            || !roster.is_some_and(|r| r.local() == blast.owner || r.peer_index(blast.owner).is_some())
+            || unsafe { hunter::area(blast.owner) } != blast.area
+        {
+            return false;
+        }
+        blast.remaining -= frames;
+        if blast.remaining > 0. { return true; }
+        unsafe { BANKS[1].play_at(blast.owner, blast.cue, blast.position) };
+        false
+    }));
+}
+
+pub(super) unsafe fn ignition(actor: u32) {
+    // FZ 81FC9E0A: effect 41/0 uses common cue 101 for player weapon 9.
+    unsafe { BANKS[1].play(actor, 101) };
+}
+
+pub(super) unsafe fn first_chamber(actor: u32) {
+    // 8174A95C only routes FZ models 3718, 3719 and 4037 to their special bank.
+    // GU gunlances use the ordinary w09 (818DD2DC) request.
+    unsafe { BANKS[0].play(actor, 3) };
+}
+
+/// 824F02EC and 824F0504, indexed by the same type as the blade particle.
+pub(super) unsafe fn blade(actor: u32, row: u8, alternate: &mut bool) -> u8 {
+    let opening = [1, 1, 11, 13, 15, 17, 1, 1][usize::from(row)];
+    let model_sound = opening == 1 && *alternate;
+    if opening == 1 {
+        *alternate = !*alternate;
+    }
+    unsafe {
+        if model_sound { BANKS[2].play(actor, 28) } else { BANKS[0].play(actor, opening) };
+    }
+    opening - 1
+}
+
+pub(super) unsafe fn blade_release(actor: u32, cue: u8) {
+    unsafe { BANKS[0].play(actor, cue) };
+}
+
+pub(super) unsafe fn full_burst(actor: u32) {
+    // FZ 81203B46 plays once per simultaneous group or sequential shot.
+    unsafe { BANKS[2].play(actor, 13) };
+}
+
+pub(super) unsafe fn preload() {
+    unsafe { PAD.preload() };
+    for bank in &BANKS {
+        unsafe { bank.preload() };
+    }
+}
+
+pub(super) unsafe fn update(
+    clock: &mut Clock,
+    actor: u32,
+    clip: Option<u16>,
+    frame: f32,
+    first: Option<f32>,
+) {
+    unsafe {
+        clock.update_with(TRACKS, clip, frame, first, |bank, cue| match bank {
+            3 => contact(actor, ContactSound::Footstep(cue)),
+            4 => match cue {
+                0 => contact(actor, ContactSound::Armour),
+                3 => contact(actor, ContactSound::ArmArmour),
+                4 => contact(actor, ContactSound::WaistArmour),
+                _ => {}
+            },
+            2 if cue >= 32 => {
+                let female = mhgu_sdk::weapon::style::hunter::is_female(actor);
+                BANKS[3 + usize::from(female)].play(actor, cue);
+            }
+            0..=2 => BANKS[usize::from(bank)].play(actor, cue),
+            _ => {}
+        });
+    }
+}

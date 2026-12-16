@@ -1,0 +1,21 @@
+# mhgu-sdk
+
+MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk`，Rust 中使用 `mhgu_sdk`。包为 `no_std`；宿主工具可以使用 `MotionId` 等值类型，ARM32 小端目标还提供运行时绑定。
+
+风格插件需要安装 [mhgu-sdk.nro](../../plugins/mhgu-sdk-runtime/README.md)。Cargo 依赖提供 Rust 类型和调用接口，进程内的版本化服务由该 NRO 提供。运行时可先于或晚于内容加载。
+
+库与运行时的依赖和默认行为须符合 [SDK 职责边界](../../docs/development.md#sdk-职责边界)。
+
+| 文档 | 适用场景 |
+| --- | --- |
+| [场景与怪物查询](docs/scene.md) | 通过 `Scene::current()` 区分任务、村庄和集会所，读取怪物身份、体力、坐标及部位状态，无需注册武器风格 |
+| [输入、动作与联机](docs/style.md) | [猎人控制器组](docs/style.md#猎人控制器组)、风格注册、命令、猎人移动、装载与远端回放 |
+| [碰撞与结算](docs/combat.md) | 接触、刀身与独立判定、防御、受制和伤害 |
+| [装备与素材](docs/equipment.md) | 武器类型、模型、道具、特效模板和数值词条 |
+| [怪物、任务与地图](docs/monsters.md) | 物种、资源槽、活动对象、EMC、异常与报酬 |
+
+## 用法与运行环境
+
+[服务的实现和加载时机](../../plugins/mhgu-sdk-runtime/README.md) · [注册与清单示例](https://github.com/super-wzk/mhgu-mods/blob/main/plugins/mhgu-sdk-runtime/examples/README.md) · [新内容移植](../../docs/README.md)
+
+接口定义以 [src/lib.rs](src/lib.rs) 导出的模块为准。选用具体入口前，先确认调用线程、借用期限、服务版本和缺省路径。

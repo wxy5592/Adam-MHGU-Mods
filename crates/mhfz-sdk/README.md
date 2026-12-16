@@ -1,0 +1,34 @@
+# mhfz-sdk
+
+[位移入口](src/flavor/travel.rs) 由战斗组件 1.26.1 与武器公共组件 3.1.1 共用。首个订阅方检查 GU 281F00 的 E1A04000、E3000FE8 后安装一次，发布 frontier::TravelV1（TRV1）。保留 281EF8 前两条压栈供片手控制器使用。战斗回调提供技能比例，武器回调在原生移动前合并加成、移动后更新表现。仅追加本步 X/Z 增量，缺少任一方时另一方独立工作。只在初始化线程注册常驻函数。
+
+共享库开发与联动验收 · [粒子绘制的 255 分支](../../docs/troubleshooting.md#fx-alpha-255)
+
+极之型武器在 MHGU 1.4 中共用的 Frontier 动作与表现逻辑。武器插件提供各自的动作表、招式、阈值和资源路径。调用 GU 原生动作、地形、粒子、碰撞和声音时使用 [mhgu-sdk](../mhgu-sdk/README.md) 的引擎接口。
+
+| 模块 | 职责 |
+| --- | --- |
+| [flavor](src/flavor.rs) | 可选的 [07 武器风味强化](../../plugins/paired-weapons/README.md) 设置查询。武器在游戏线程的对应事件读取，未注册时保留原行为。片手真空回旋斩以能力位区分旧版，极之型缺服务默认开。HAS_SNS_VACUUM_FX 单独标识直线波特效资源，对本机和队友均可用。普通招式光效通过可选 SigilFxV1 请求。各武器负责判断动作、风格与联机归属。 |
+| [weapon](src/weapon.rs) | `GROUP` 统一六种极之型风格和两种扩展武器的装备控制器身份。`controller` 组合每个成员的更新、暂停和退出回调，`Components::bind` 在登记成功后绑定规则、预读、收刀、手册、联机回放与模型粒子。`ground_facing` 供自由态起手读取 GU 行走方向，摇杆回中时保留当前朝向。 |
+| [action](src/action.rs) | 按 Frontier 片段帧、混合与循环执行动作事件，缓冲派生请求。当前循环的动作帧门槛等混合结束才检查，即时和混合倒计时记录仍可在起手处理。`branch_at_press_time` 可按已记录的按键帧检查接收窗口，再按当前帧检查执行门槛。调用方接管已到执行帧的派生后，可用 `consume_branch` 清除缓冲。 |
+| [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，将攻击者停顿的源刻数换算成 GU 场景帧，并提供弹刀阈值、格挡和回避技能补正及受身判定。`GuardSuccessProtection` 统一按原版写入语义（取较大值或直接覆盖）在切入成功动作后的下一次源武器更新交付入场保护，`apply_guard_hitstop` 在 GP 卡肉期间暂停无敌倒计时。 |
+| [feedback](src/feedback.rs) | 按 Frontier 镜头预设的纵向振幅、距离衰减和持续时间请求 GU 镜头震动。手柄预设随武器资源打包，各武器按 FZ 原版事件及自己的动作结果请求相应波形。 |
+| [monster](src/monster.rs) | 移植怪物的声明式组合注册辅助（`MonsterPort`、`when_ready`、`register`），一次接入任务解锁、物种、行为钩子/规则/EMC 覆盖、攻击方向、命中回调及 Frontier 模型粒子渲染器。 |
+| [motion](src/motion.rs) | 把 Frontier 1000、1200、1400 三组片段映射到男女模型共用的 GU LMT 库，并将模型专用槽解码回源片段号。支持任务初始化时预加载、持刀左右回避和公共收刀接入冲刺片段。 |
+| [sprint](src/sprint.rs) | 每个成员持有一份 `Sprint`，按 `81ECC418` 识别同向双推及第二推方向修正。共用急停和经过 GU 攀爬、落地动作后的恢复规则。 |
+| [effects](src/effects.rs) / [sound](src/sound.rs) | 读取 Frontier 粒子和声音时间线。声音游标的 `update_with` 将跨过的请求交给武器选择音库或 GU 地形、防具声音；`MonsterAudio`、`play_monster_events` 与 `play_random` 为移植怪物提供多音库动作音轨游标与关节定位播放。物种回调可用 `next_index()` 定位同帧的原表行，在出声时选取请求并交给 `play_monster_event`。`MotionClock` 按 `[当前姿势帧, 下一播放帧)` 扫描特效事件。需要同时处理动作表和程序触发的粒子时，可将 `window` 返回的同一帧区间传给 `motion_events`。`world_pose_angles` 与 `world_pose_angles_inverted` 将取样姿势（含 FZ 模式 2 反转基底）转换为 GU 的世界粒子旋转角。 |
+| [effects::sharpen](src/effects.rs) | 播放公共片段 413 和穿龙棍 1210 的磨刀火星及完成闪光。武器提供转换后的粒子组，节奏取 MHF-Z 摩擦声与族 21 的触发帧。 |
+| [effects::ChildClock](src/effects/children.rs) | 以父组出生为零点，每两个源帧按原表顺序派发所有到期的周期子轨。父组退出和子轨寿命终点不再发射。调用者在每次发射时提供当前关节或保存的世界点，并在父组失效或换区时清理时钟。 |
+| [effects::model](src/effects/model.rs) | 按 `effect\frontier_` 前缀识别武器和怪物模型粒子，将 Frontier 模型粒子的发射镜像、RGB 增益、摄像机轴向偏移和场景深度淡化接入 GU 绘制。换模层在零缩放等待期不提交绘制。按网格选择雾效，按定义控制深度写入。主通道有深度图时用原生体积透明着色器，缺图时按[混合方式分配透明度](src/effects/fade.rs)。 |
+| [换模取样](src/effects/birth.rs)与[宽定义偏差](src/effects/wide.rs) | `A9958C` 在同一颗粒子的换模段间传递两组随机游标。`A9A280` 在 GU 写入当前帧角度和缩放后加上对应偏差，位移只作用于绘制矩阵。重复绘制不消耗随机数。 |
+| [trail](src/trail.rs) | 根据历史刀身姿态插值 Frontier 刀轨，在模型粒子绘制回调中提交。 |
+
+装备组通过 `weapon::RULES` 共用弹刀策略，按动作表选择收拔刀与翻滚结束条件。成员只持有自己的动作和资源状态。武器使用 `Components::bind` 登记共用的 FZ 模型粒子渲染器，并按需登记刀轨。归档版武器用 [resource::bind_weapon_archive](src/resource.rs) 登记自己的资源命名空间和 ARC 依赖；武器装备条目与配色/模型路径由 `mhgu-sdk-runtime` 自动扫描 `nativeNX/table/equipment/` 下的 JSON 清单并完成注册（双部件武器通过 `mhgu_sdk::weapon::style::part_motion::bind_offhand_template` 绑定共享副手动作模板）。`motion::play_step` 将 FZ 混合时序换成 GU 场景帧并显式请求保留起播姿势。动作、音效和粒子资源由各武器插件的打包流程生成。
+
+怪物插件可通过 `MonsterPort.ailments` 注册边境异常行为。`monster::EMD_AILMENTS` 使用 EMD 等级行的阈值和原版中毒时钟。变种专有的命中修正及反应计时由各物种插件登记。
+
+[武器设置](src/flavor.rs)保留 WFL1 查询和 FWP1 永久编号。[可选组件协议](src/flavor/component.rs)通过 AWP1 登记各自拥有的设置、默认值及穿龙棍反转回调，通过 AWH1 通知公共组件，兼容两种加载顺序。运行时和回放见[武器公共组件](../../plugins/paired-weapons/README.md)。
+
+## 防御性能突破
+
+`flavor::guard_boost(actor)` 在游戏线程查询 `frontier::GuardBoostV1`（FGB1）。[战斗组件](../../plugins/forntier-skills/src/skills/fortress/README.md)只为本机任务猎人提供有效突破。未注册或未发动时返回 false。该接口独立于 WFL1，不存配置。`boosted_guard!` 仅适用于成功后原地格挡、给予四个边境刻保护的控制器。武器负责判定动作窗口和成功回调，SDK 保留方向、攻击类型与最终结算。

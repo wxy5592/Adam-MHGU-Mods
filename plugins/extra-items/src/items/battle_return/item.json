@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": 21537,
+      "name": {
+        "jpn": "戦闘復帰玉",
+        "eng": "Battle Return Orb",
+        "chT": "戰鬥回歸球",
+        "chS": "战斗回归球"
+      },
+      "description": {
+        "jpn": "仲間のいるエリアの入口へ移動する。\n仲間がいない時は使えない。",
+        "eng": "Return to the entrance of a fellow\nhunter's area. Requires a teammate.",
+        "chT": "移動到其他獵人所在區域的入口。\n沒有可選隊友時無法使用。",
+        "chS": "移动到其他猎人所在区域的入口。\n没有可选队友时无法使用。"
+      },
+      "sort_id": 78,
+      "rarity": 4,
+      "max_carry": 3,
+      "sell_price": 50,
+      "buy_price": 500,
+      "icon_type": 27,
+      "icon_color": 3,
+      "item_type": 0,
+      "category_value": 1,
+      "show_window": true
+    }
+  ]
+}

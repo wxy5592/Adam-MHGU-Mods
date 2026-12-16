@@ -1,0 +1,147 @@
+//! Frontier Magnet Spike for GU 1.4.
+#![no_std]
+
+extern crate alloc;
+
+mod battle;
+mod bind;
+mod combat;
+mod controls;
+mod flight;
+mod fx;
+mod magnet;
+mod motion;
+mod native_media;
+mod peer;
+mod program;
+mod shock;
+mod sound;
+
+use mhgu_sdk::weapon::controller::HunterController;
+use mhgu_sdk::weapon::{
+    Weapon, WeaponId,
+    registry::{self, WeaponRegistry},
+    style::{RegisterError, Style, hud, part_motion, remote, rules, world_contact},
+};
+
+const MAGNET_SPIKE: WeaponId = WeaponId::new(16).unwrap();
+const MAGNET_SPIKE_ICON: u8 = 255;
+
+static WEAPON: Weapon = Weapon {
+    id: MAGNET_SPIKE,
+    ranged: false,
+    icon: MAGNET_SPIKE_ICON,
+};
+
+const STYLE_ID: u32 = 16;
+static CONTROLS: HunterController = HunterController {
+    filter_input: Some(controls::poll),
+    camera_yaw: Some(bind::camera_yaw),
+    camera_lens: Some(bind::camera_lens),
+    ..mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit)
+};
+
+static STYLE: Style = Style {
+    id: STYLE_ID,
+    weapon: MAGNET_SPIKE.style_key(),
+    encode: Some(motion::encode),
+    decode: Some(motion::decode),
+    independent: true,
+    art_slots: 3,
+    controls: Some(&CONTROLS),
+    request: None,
+    actions: program::ACTIONS,
+    guard: Some(battle::guard_policy),
+    commands: Some(run_commands),
+};
+unsafe extern "C" fn run_commands(actor: u32, table: u32) -> *const mhgu_sdk::weapon::style::action::command::CommandSet {
+    use mhgu_sdk::weapon::style::{action, movement};
+    let (group, slot) = unsafe { action::current(actor) };
+    if matches!(action::custom_id(group, slot), Some(40 | 41 | 44 | 45)) {
+        movement::climb_commands(table)
+    } else {
+        core::ptr::null()
+    }
+}
+
+extern "C" fn skill_applicable(skill: u32) -> i8 {
+    if matches!(skill, 172 | 173 | 265 | 302 | 306) {
+        1
+    } else {
+        -1
+    }
+}
+
+static RULES: rules::Rules = rules::Rules {
+    // FZ 81813350 reads w13's 90-degree half-angle at mhfdat[0x65c].
+    ground_motion: Some(motion::finish_ground_motion),
+    guard_half_angle: 0x4000,
+    skill_applicable: Some(skill_applicable),
+    ..mhfz_sdk::weapon::RULES
+};
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+mod entry {
+    use super::*;
+
+    #[forge::entry]
+    fn main() {
+        combat::publish_cut();
+        if !unsafe { magnet::STAR.publish() } {
+            forge::log::prelude::warn!("Magnet Spike: duplicate MagnetStarV1 service");
+        }
+        registry::when_ready(register);
+    }
+
+    extern "C" fn register() {
+        match register_weapon() {
+            Ok(()) => {
+                forge::log::prelude::info!("Magnet Spike: weapon, icon and trade offers registered")
+            }
+            Err(error) => forge::log::prelude::warn!("Magnet Spike registration failed: {error:?}"),
+        }
+    }
+}
+
+fn register_weapon() -> Result<(), RegisterError> {
+    let registry = WeaponRegistry::current().ok_or(RegisterError::Invalid)?;
+    sound::register_effect_template()?;
+    registry.register_icon(MAGNET_SPIKE_ICON, c"GUI\\frontier_magnet_spike\\icon")?;
+    registry.register(
+        &WEAPON,
+        &STYLE,
+        c"磁斩锤",
+        c"极之型磁斩锤",
+        c"磁斩锤专属极之型。",
+    )?;
+    let components = mhfz_sdk::weapon::Components {
+        rules: &RULES,
+        preload: motion::preload,
+        playback: &peer::PLAYBACK,
+        sheathe: None,
+        manual: include_str!("manual.txt"),
+    };
+    if !unsafe { components.bind(&STYLE) } {
+        return Err(RegisterError::Invalid);
+    }
+    if !part_motion::bind(STYLE.id, &motion::PARTS)
+        || !mhgu_sdk::weapon::style::action::hitstop::bind(STYLE.id, combat::hitstop)
+        || !mhgu_sdk::weapon::style::guard::bind_in_place(STYLE.id, battle::boosted_guard)
+        || !remote::bind_position_state(STYLE.id, &peer::POSITION)
+        || !remote::bind_position_events(STYLE.id, magnet::network::receive)
+        || !remote::bind_target_events(STYLE.id, magnet::network::receive_target)
+        || !fx::bind(STYLE.id)
+        || !shock::bind()
+        || !bind::bind()
+        || !hud::bind_meter(STYLE.id, magnet::meter)
+        || !world_contact::bind_attack(STYLE.id, battle::evade_contact)
+        || !world_contact::bind_hurt(STYLE.id, magnet::update)
+        || !mhgu_sdk::weapon::style::action::melee::bind_strike_contact(
+            STYLE.id,
+            magnet::strike_contact,
+        )
+    {
+        return Err(RegisterError::Invalid);
+    }
+    Ok(())
+}

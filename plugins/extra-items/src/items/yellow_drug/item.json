@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": 21548,
+      "name": {
+        "jpn": "劇薬【黄】",
+        "eng": "Potent Drug [Yellow]",
+        "chT": "劇毒【黃】",
+        "chS": "剧毒【黄】"
+      },
+      "description": {
+        "jpn": "疲労増大を売りにした飲料。\n飲めばスタミナが激減する\nほど、疲れが押し寄せる。",
+        "eng": "Lowers maximum Stamina to 25.\nNo effect during a Dash buff.",
+        "chT": "喝下後疲勞感湧上全身，\n耐力上限降至25。\n強走效果期間無效。",
+        "chS": "喝下后疲劳感涌上全身，\n耐力上限降至25。\n强走效果期间无效。"
+      },
+      "sort_id": 17,
+      "rarity": 4,
+      "max_carry": 3,
+      "sell_price": 0,
+      "buy_price": 500,
+      "icon_type": 22,
+      "icon_color": 4,
+      "item_type": 0,
+      "category_value": 1,
+      "show_window": true
+    }
+  ]
+}

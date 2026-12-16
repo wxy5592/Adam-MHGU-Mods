@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": 24358,
+      "name": {
+        "jpn": "回復薬Ｇ２",
+        "eng": "Potion G2",
+        "chT": "回復藥Ｇ２",
+        "chS": "回复药G2"
+      },
+      "description": {
+        "jpn": "体力を完全に回復する、大変\n貴重な薬。",
+        "eng": "A rare potion that fully restores\nhealth without raising its limit.",
+        "chT": "能完全回復體力的珍貴藥品。\n不會提高體力上限。",
+        "chS": "能完全回复体力的珍贵药品。\n不会提高体力上限。"
+      },
+      "sort_id": 11,
+      "rarity": 4,
+      "max_carry": 10,
+      "sell_price": 0,
+      "buy_price": 1000,
+      "icon_type": 22,
+      "icon_color": 7,
+      "item_type": 0,
+      "category_value": 1,
+      "show_window": true
+    }
+  ]
+}

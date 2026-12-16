@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": 24750,
+      "name": {
+        "jpn": "高級高速砥石",
+        "eng": "Premium Speed Whetstone",
+        "chT": "高級高速砥石",
+        "chS": "高级高速砥石"
+      },
+      "description": {
+        "jpn": "高速砥石と、高級砥石の\n効果を併せ持つ砥石。",
+        "eng": "A high-grade whetstone that quickly\nrestores sharpness to its maximum.",
+        "chT": "只需研磨一次，\n即可迅速將鋒利度回復至上限。",
+        "chS": "只需研磨一次，\n即可迅速将锋利度回复至上限。"
+      },
+      "sort_id": 57,
+      "rarity": 4,
+      "max_carry": 10,
+      "sell_price": 0,
+      "buy_price": 1000,
+      "icon_type": 42,
+      "icon_color": 8,
+      "item_type": 0,
+      "category_value": 0,
+      "show_window": true
+    }
+  ]
+}
