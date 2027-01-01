@@ -1,4 +1,4 @@
-"""T139. Check Frontier thresholds and the two GU charge and coating detours."""
+"""T139. Check Frontier thresholds, two GU arc return sites and coating."""
 from pathlib import Path
 import struct
 import sys
@@ -185,7 +185,7 @@ if __name__ == "__main__":
     for reverse in (False, True):
         gu(sdk, reverse)
     for failure in ("missing", "rejected"):
-        for site in (0x11B88CC, 0x11B7C24):
+        for site in (0x11B4E48, 0x11B4EC4, 0x11B7C24):
             g = start(sdk, **{failure: site})
             write(g, g.eq + 1236, "B", 10)
             read, change, rank = api(g)

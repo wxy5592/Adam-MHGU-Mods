@@ -471,6 +471,34 @@ pub enum Blend {
     ReverseSubtract = 6, // BSBlendRevSubBlendAlpha
 }
 
+// Scale only the selected EFL colour keys at conversion time.
+// The renderer is shared with Tonfa and other weapons; a mesh may also
+// occur in several unrelated effects within the same weapon archive.
+fn reduced_light(namespace: &str, source: Option<(u16, u16)>) -> bool {
+    match namespace {
+        "frontier_sa" => matches!(source, Some((4016..=4019, 8) | (4014, 14 | 15))),
+        "frontier_ms" => matches!(source, Some((4038, 40..=42))),
+        "frontier_adapt" | "frontier_ammo_save" | "frontier_gap" | "frontier_garou"
+        | "frontier_hiden" | "frontier_katsu" | "frontier_kougeki" | "frontier_kouryu"
+        | "frontier_lion" | "frontier_makunashi" | "frontier_moushin" | "frontier_reflect"
+        | "frontier_shifuku" | "frontier_thunder" | "frontier_vampire" => true,
+        _ => false,
+    }
+}
+
+fn reduce_rgb(namespace: &str, [r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    let scale = |c: u8| {
+        let half = c.div_ceil(2);
+        // Kougeki is tuned against the already rounded 50% skill palette.
+        if namespace == "frontier_kougeki" {
+            ((u16::from(half) * 7 + 5) / 10) as u8
+        } else {
+            half
+        }
+    };
+    [scale(r), scale(g), scale(b), a]
+}
+
 impl Blend {
     fn from_frontier(mode: u8) -> Self {
         // FZ HD 113CEBFA / 113D3329 use the same alpha factors for modes
@@ -517,6 +545,7 @@ enum EulerOrder {
 
 #[derive(Clone)]
 struct Layer {
+    source: Option<(u16, u16)>,
     mesh: u16,
     frames_per_second: f32,
     blend: Blend,
@@ -594,6 +623,7 @@ impl Layer {
     // The legacy common effects use the hunter's 30 Hz clock.
     fn legacy(mesh: u16, life: u16) -> Self {
         Self {
+            source: None,
             mesh,
             frames_per_second: 30.,
             blend: Blend::Additive,
@@ -895,7 +925,10 @@ impl Compiler {
             "invalid EFL colour curve"
         );
         model.extend((layer.color.len() as u32 | 0x200).to_le_bytes());
+        let dim = matches!(layer.blend, Blend::Additive | Blend::Alpha)
+            && reduced_light(&self.namespace, layer.source);
         for (t, rgba) in layer.color {
+            let rgba = if dim { reduce_rgb(&self.namespace, rgba) } else { rgba };
             model.extend(t.to_le_bytes());
             model.extend(rgba);
             model.extend(rgba);
@@ -1537,6 +1570,7 @@ impl Compiler {
                         Vec::new()
                     };
                     let layer = Layer {
+                        source: Some((bank, selector)),
                         mesh,
                         // 113CE033 advances two bank frames per 30 Hz simulation tick.
                         frames_per_second: 60.,
@@ -1935,6 +1969,72 @@ impl Compiler {
             ];
             self.layer(spark, None)?;
             self.route(first);
+        }
+        Ok(())
+    }
+
+    // 816F00C2 / 816F00D4: a guarded hunter contact starts families 2:0 and 16:6.
+    pub fn guard_impact(&mut self) -> Result<()> {
+        let previous = self.native_delay;
+        self.native_delay = true;
+        let result = self.guard_layers();
+        self.native_delay = previous;
+        result
+    }
+
+    fn guard_layers(&mut self) -> Result<()> {
+        let first = self.count;
+        // 81F86288 counts -4, -2, 0, 2..30. From 16 onward the origin
+        // drops four units each tick. 81F867C0 draws each mesh twice, turning
+        // the second copy by pi around local Z after orienting toward the hit.
+        for mesh in 1..=15u16 {
+            for roll in [0., core::f32::consts::PI] {
+                let mut spray = Layer::legacy(mesh, 1);
+                spray.delay = mesh + 1;
+                spray.position[1] = -4. * f32::from(mesh.saturating_sub(7));
+                spray.rotation[0].1[2] = roll;
+                self.layer(spray, None)?;
+            }
+        }
+        self.route(first);
+
+        // 827B9932[6] / 81F9FA5A: two ticks of independently selected
+        // flashes over a five-tick glow. Both stay at the world contact.
+        let first = self.count;
+        let mut glow = Layer::legacy(21, 5);
+        glow.facing = Facing::Camera;
+        glow.draw_flags = CAMERA_DEPTH_ALONG_VIEW;
+        glow.camera_depth = vec![(0, [0., 0., 20.])];
+        glow.scale = vec![
+            (0, [1.; 3]),
+            (1, [1.; 3]),
+            (2, [3., 3., 1.]),
+            (5, [4., 4., 1.]),
+        ];
+        // Vita truncates the fading alpha; GU's linear colour curve rounds tick 4 up.
+        glow.color = vec![
+            (0, [255; 4]),
+            (2, [255; 4]),
+            (3, [255, 255, 255, 187]),
+            (4, [255, 255, 255, 118]),
+            (5, [255, 255, 255, 51]),
+        ];
+        self.layer(glow, None)?;
+        self.route(first);
+        for delay in 0..2 {
+            for mesh in 32..=34 {
+                let first = self.count;
+                let mut flash = Layer::legacy(mesh, 1);
+                flash.delay = delay;
+                flash.facing = Facing::Camera;
+                flash.draw_flags = CAMERA_DEPTH_ALONG_VIEW;
+                flash.camera_depth = vec![(0, [0., 0., 15.])];
+                flash.rotation_range[2] = core::f32::consts::PI;
+                let size = f32::from(delay + 1);
+                flash.scale = vec![(0, [size, size, 1.])];
+                self.layer(flash, None)?;
+                self.route(first);
+            }
         }
         Ok(())
     }
@@ -3043,6 +3143,36 @@ impl Compiler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_gain_is_scoped_to_skill_banks_and_weapon_selectors() {
+        for bank in 4016..=4019 {
+            assert!(reduced_light("frontier_sa", Some((bank, 8))));
+            assert!(!reduced_light("frontier_sa", Some((bank, 7))));
+        }
+        assert!(reduced_light("frontier_sa", Some((4014, 15))));
+        assert!(!reduced_light("frontier_sa", Some((4014, 8))));
+        assert!(reduced_light("frontier_ms", Some((4038, 42))));
+        assert!(!reduced_light("frontier_ms", Some((4038, 43))));
+        assert!(reduced_light("frontier_reflect", None));
+        assert!(reduced_light("frontier_thunder", Some((3004, 1))));
+        for namespace in ["frontier_tf", "frontier_zin_bolt", "frontier_azure", "frontier_vac"] {
+            assert!(!reduced_light(namespace, Some((3004, 1))));
+        }
+        assert_eq!(reduce_rgb("frontier_sa", [255, 72, 5, 255]), [128, 36, 3, 255]);
+        assert_eq!(reduce_rgb("frontier_reflect", [0, 124, 48, 254]), [0, 62, 24, 254]);
+    }
+
+    #[test]
+    fn kougeki_scales_the_rounded_skill_palette_without_affecting_kouryu() {
+        for bank in ["frontier_kougeki", "frontier_kouryu"] {
+            assert!(reduced_light(bank, None));
+        }
+        let key = [255, 72, 41, 254];
+        assert_eq!(reduce_rgb("frontier_kougeki", key), [90, 25, 15, 254]);
+        assert_eq!(reduce_rgb("frontier_kouryu", key), [128, 36, 21, 254]);
+        assert_eq!(reduce_rgb("frontier_kougeki", [0, 1, 9, 0]), [0, 1, 4, 0]);
+    }
 
     #[test]
     fn uv_holds_and_adjacent_tick_changes_do_not_turn_scrolls_into_tiles() {

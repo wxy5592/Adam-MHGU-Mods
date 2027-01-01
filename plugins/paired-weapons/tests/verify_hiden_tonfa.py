@@ -36,7 +36,7 @@ def scenario(g, actor, callbacks, charge, dispatch_time, sprite, set_action, pad
         assert g.cpu.mem_read(meter + 4, 1)[0] == limit
         code = g.run(position, actor) & 255
         assert code == (7 if limit == 6 else 5), (raw, code, charge())
-        assert sprite(1) == (335 if limit == 6 else 130)
+        assert sprite(1) == (1 if limit == 6 else 130)
         assert g.run(physical, actor, 100) == 100 + 10 * limit
     print("Real WPN9 Tonfa + HID1: carrier exclusion, 5/6 cells, power, HUD and disable passed")
 

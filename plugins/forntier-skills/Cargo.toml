@@ -1,12 +1,15 @@
 [package]
 name = "frontier-skills"
-version = "1.26.2"
+version = "1.32.0"
 edition = "2024"
 publish = false
 
 [lib]
 crate-type = ["cdylib"]
 doctest = false
+
+[features]
+direct-test = []
 
 [dependencies]
 libm = "0.2"

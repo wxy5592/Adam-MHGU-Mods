@@ -100,13 +100,13 @@ def verify(g):
         g.put(contact+176,target)
         write(g,contact+180,"B",1)
         return 42
-    g.stub(g.trampolines[0x176AD0],accept)
+    g.stub(g.skill_resume,accept)
     g.put(h+48,0x20)
     write(g,h+109,"B",1)
     def hit(power,actor=a,kind=1):
         g.put(h+12,actor)
         write(g,h+56,"hB",power,kind)
-        assert g.run(0x176AD0,g.collision,h,g.enemy,0,0,0,0,0)==42
+        assert g.run(g.skill_contact,g.collision,h,g.enemy,0,0,0,0,0)==42
     hit(100,g.remote)
     hit(100,kind=66)
     hit(0)

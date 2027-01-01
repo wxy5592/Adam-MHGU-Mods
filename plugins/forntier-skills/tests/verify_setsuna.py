@@ -1,4 +1,4 @@
-"""Jewel 89. Use the two release NROs, GU guard settlement and E518's two targets."""
+"""Jewels 87–89. Replay the release plugins, GU guard, sound queue and counter targets."""
 import sys
 import struct
 from pathlib import Path
@@ -13,6 +13,7 @@ from gu_replay import STACK
 from unicorn import arm_const as arm
 
 PAIR = skills.ROOT.parent / "paired-weapons"
+AUDIO = reflect_fx.COMBAT_NX / "sound/se/pl/frontier_setsuna"
 WEAPONS = {0, 1, 3, 7, 8, 9, 11, 14, 16, 17, 18}
 
 
@@ -23,6 +24,7 @@ def guard_only(sdk, reverse, dormant=False):
     from verify_style import MANAGER
     g = skills.boot(skills.ELF, None, order=())
     g.grid_hooks |= skills.SITES | {0x16C0C8, 0x16C0C0, 0x17885C, 0x178864, 0x178038, 0x1748B0, 0x29B8D4, 0x27A864}
+    g.grid_hooks |= {0x170968, 0x9D6F8}
     g.inline_hooks |= g.grid_hooks
     g.put(0x188C76C, MANAGER)
     g.symbols = dict(skills.symbols())
@@ -44,6 +46,9 @@ def guard_only(sdk, reverse, dormant=False):
     for _ in range(2):
         g.run(g.skill_exports["forge_onUpdate"], MANAGER)
     expected = set() if dormant else {0x2EE5B8, 0x2EE9C4, 0x2F0888, 0x17260C, 0x17C11C, 0x176AD0, 0x203C44, 0x203C68}
+    if not dormant and 0x176AD0 in skills.hit_services(g):
+        expected.remove(0x176AD0)
+        assert 0x170A98 in g.hooks
     assert g.hooks.keys() & (skills.SITES - {skills.TRAVEL}) == expected, (g.hooks.keys() & skills.SITES, g.logs)
     if dormant:
         return
@@ -106,49 +111,78 @@ def verify(sdk, reverse, missing=None, only=False):
             write(actor + 9478, "H2xH", 32, 0)
             lion.tick(g)
 
-        lion.tick(g)
         if missing:
+            lion.tick(g)
             block(False, [])
             menu.set_enabled(g, True)
             block(False, [102], 3)
             return
         # One strike at the nearer part for 150/200. The 260/300 sphere
         # selects a different body. 250 * 1.2 * 0.5 * MV/100.
-        sounds, units = [], []
-        sound = g.alloc(160)
+        units = []
+        loads = []
+        sound = g.alloc(176)
         pel = reflect_fx.particle_list(g)
         def load(_, kind, path, mode):
             name = g.string(path)
+            loads.append(name)
+            assert mode == 2, (name, mode)
             if kind == 0x2125BEC:
                 assert name == r"sound\se\pl\frontier_setsuna\guard"
                 return sound
+            if name in (r"effect\frontier_lion\particles", r"effect\frontier_hiden\particles"):
+                assert not only and kind == 0x1889FDC
+                return g.alloc(176)
             assert name == reflect_fx.PATH
             return pel
-        def cue(_, group, bank, request):
-            stack = g.cpu.reg_read(arm.UC_ARM_REG_SP)
-            assert (group, bank, request, g.get(stack)) == (7, sound, 4343, actor)
-            sounds.append(struct.unpack("<3f", g.cpu.mem_read(g.get(stack + 4), 12)))
-            return 1
         _, particles = reflect_fx.scene_queue(g, units, load)
         g.put(0x188A0D4, particles)
         g.put(0x2126F48, g.alloc(16))
-        g.put(0x1896F5C, g.alloc(128))
+        engine = g.alloc(236 + 64 * 36)
+        g.put(0x1896F5C, engine)
+        lion.tick(g)
+        assert loads == [r"sound\se\pl\frontier_setsuna\guard", reflect_fx.PATH]
+        assert not units and not g.get(engine + 236)
         g.put(pel + 80, 1)
         g.put(sound + 80, 1)
-        g.stub(0xB68280, lambda bank, req, *_: int(bank == sound and req == 4343))
-        g.stub(0x4EEAA4, cue)
+        # Supply parsed SRQR rows. Run GU's real B68280 search and
+        # 4EEAA4 area filter / queue instead of accepting any sound call.
+        table = (AUDIO / "guard.srqr").read_bytes()
+        count, = struct.unpack_from("<I", table, 8)
+        rows = g.alloc(132 * count)
+        g.cpu.mem_write(rows, table[52:52 + 132 * count])
+        g.put(sound + 104, count)
+        g.put(sound + 108, rows)
+        g.put(sound + 164, 0)
+        owner_pos = struct.unpack("<3f", g.cpu.mem_read(actor + 64, 12))
+        success = (4213, owner_pos)
+        counter_sound = (4343, reflect_fx.ORIGIN)
+        def queued():
+            result = []
+            for index in range(64):
+                slot = engine + 236 + index * 36
+                if not g.get(slot):
+                    break
+                assert g.get(slot) == 0x01070001
+                assert g.get(slot + 20) == g.get(slot + 28) == actor
+                assert g.get(slot + 32) == sound
+                result.append((g.get(slot + 16), struct.unpack("<3f", g.cpu.mem_read(slot + 4, 12))))
+                g.put(slot, 0)
+            return result
         for i in range(4):
             if i:
                 lion.tick(g)
             units.clear()
             block(True, [108])
             assert [g.get(u + 68) for u in units] == [*range(34, 54), 30, 31]
-            assert sounds == [reflect_fx.ORIGIN] * (i + 1)
+            assert queued() == [success, counter_sound]
+        assert len(loads) == 2
         lion.tick(g)
         block(False, [])
         for _ in range(6):
             lion.tick(g)
         block(False, [])
+        assert queued() == []
         if only:
             for bit,duration in ((344+3,3),(363+3,4)):
                 assert g.run(change,bit,1)
@@ -156,26 +190,37 @@ def verify(sdk, reverse, missing=None, only=False):
                 for frame in range(duration):
                     if frame: lion.tick(g)
                     block(True,[])
+                    assert queued() == [success]
                 lion.tick(g)
                 block(False,[])
+                assert queued() == []
                 assert g.run(change,bit,0)
             assert not any("forntier-skills-" in p for p in g.files)
             return
         menu.set_enabled(g, True)
         block(False, [102], 3)
+        assert queued() == []
         arm_guard()
         units.clear()
         block(True, [138], 3)
         assert [g.get(u + 68) for u in units] == [*range(30), 30, 31]
-        assert sounds == [reflect_fx.ORIGIN] * 5
+        assert queued() == [success, counter_sound]
         g.put(0x188A0D4, 0)
-        g.put(0x1896F5C, 0)
         menu.set_enabled(g, False)
+        # Pending bank must not prevent damage or replay late.
+        g.put(sound + 80, 0)
+        arm_guard()
+        block(True, [108])
+        assert queued() == []
+        g.put(sound + 80, 1)
+        lion.tick(g)
+        assert queued() == []
         assert g.run(change, 739, 0)
         assert not g.run(query, 739) and g.run(query, 753)
         block(False, [])
         arm_guard()
         block(False, [])
+        assert queued() == []
         assert g.run(change, 739, 1)
         # The fixture has a fixed blue bar and no native sharpness table.
         g.stub(0x29CDFC, lambda *_: 4)
@@ -188,12 +233,14 @@ def verify(sdk, reverse, missing=None, only=False):
             assert g.run(change, 736, enabled)
             assert g.run(change, 344, small)
             arm_guard()
+            assert loads[2:] == [r"effect\frontier_hiden\particles"], loads
             for frame in range(4):
                 if frame:
                     lion.tick(g)
                 # Each confirmed timed Sword King block grants ten, even with
                 # the stronger jewel. Keep the same starting bar for each hit.
                 block(True, [108] if counter else [], sharpness=130)
+                assert [req for req, _ in queued()] == ([4213, 4343] if counter else [4213])
                 g.put(actor + 10100, 120)
         write(g.eq + 1236, "B", 3)
         assert g.run(hiden, 0, 0)
@@ -204,6 +251,7 @@ def verify(sdk, reverse, missing=None, only=False):
             select(g,"反射",f"反射+{rank}")
             arm_guard()
             block(True,[108])
+            assert [req for req, _ in queued()] == [4213, 4343]
             for _ in range(4): lion.tick(g)
             block(False,[18*(rank+1)])
         select(g,"反射","反射+1")
@@ -218,9 +266,12 @@ def verify(sdk, reverse, missing=None, only=False):
             for frame in range(duration):
                 if frame: lion.tick(g)
                 block(True,[])
+                assert queued() == [success]
             lion.tick(g)
             block(False,[])
+            assert queued() == []
             assert g.run(change,bit,0)
+        g.put(0x1896F5C, 0)
         print("Jewel 87/88 and reflect base + Z020 transitions passed")
         write(actor + 5088, "f", 149.)
         arm_guard()
@@ -243,6 +294,7 @@ def verify(sdk, reverse, missing=None, only=False):
         check([])
         write(actor + 12820, "H", 0)
         write(actor + 5088, "f", 900.)
+        g.put(0x1896F5C, engine)
         # For custom policies supply only the SDK's confirmed-success event.
         api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
         custom = 0
@@ -262,8 +314,10 @@ def verify(sdk, reverse, missing=None, only=False):
             lion.tick(g)
             g.run(g.symbols["skills_guarded"], actor, int(weapon == 11), 0)
             check([108] if yes else [], part=4)
+            assert queued() == ([success, counter_sound] if yes else []), (weapon, slot)
             g.run(g.symbols["skills_guarded"], actor, 2, 0)
             check([])
+            assert queued() == []
         custom = 0
         # Exercise GU's command 71 and the real Valor dual blades virtual.
         write(g.eq + 1236, "B", 11)
@@ -277,6 +331,8 @@ def verify(sdk, reverse, missing=None, only=False):
         lion.tick(g)
         assert g.run(0x2EE508, actor) == 0
         check([108], part=4)
+        assert queued() == [success, counter_sound]
+        g.put(0x1896F5C, 0)
         write(g.eq + 1241, "B", 0)
         write(actor + 12820, "H", 0)
         write(g.eq + 1236, "B", 3)
@@ -287,18 +343,29 @@ def verify(sdk, reverse, missing=None, only=False):
             lion.tick(g)
         block(True, [108])
         assert lion.state(g)[1] == 16000
+        assert loads[2:] == [r"effect\frontier_hiden\particles", r"effect\frontier_lion\particles"]
         g.cpu.hook_del(spy)
     hit.verify(g, guard_scene=scene)
     print("Setsuna native/SDK, per-weapon gates, costs, timing, 72/92/68 and E529", reverse, missing)
 
 
-def parry(sdk):
-    from verify_style import SAVE, MANAGER, character_save
-    g = skills.start(sdk, {SAVE: character_save({7: 12})}, paired=PAIR / "paired_weapons.nro")
-    path = PAIR / "dist/Adam-1-边境武器配套/romfs/nativeNX/plugins/long_sword_extreme.nro"
+def parry(sdk, stock=None):
+    from verify_style import SAVE, MANAGER, select_character
+    sys.path.insert(0, str(PAIR / "tests"))
+    import stock_replay
+    g = skills.start(sdk, paired=PAIR / "paired_weapons.nro")
+    g.files[SAVE] = skills.selected_styles(g, {7: 12})
+    select_character(g, 0)
+    if stock is None:
+        stock = sdk.resolve().parents[4] / "1-frontier-weapons/romfs/nativeNX/plugins"
+    path = stock / "long_sword_extreme.nro"
     ex = g.load(path, 0x9600000)
     for name in ("forge_onLoad", "forge_onInit"):
         g.run(ex[name], MANAGER)
+    # The source-integrated controller calls WFL1 itself. Older stock
+    # controllers still need the checked bridge at their exact build ID.
+    if b"frontier::WeaponFlavorV1" not in path.read_bytes():
+        stock_replay.activate(g, {12: 0x9600000})
     actor = g.actor
     menu.set_gouhou(g)
     g.put(g.eq + 1236, 7)
@@ -348,4 +415,4 @@ if __name__ == "__main__":
         verify(Path(sys.argv[1]), order)
     verify(Path(sys.argv[1]), False, 0x2F0888)
     peers(Path(sys.argv[1]))
-    parry(Path(sys.argv[1]))
+    parry(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)

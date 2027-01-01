@@ -108,7 +108,7 @@ def hits(g):
         g.put(contact+176, target)
         write(g, contact+180, "B", 1)
         return 42
-    g.stub(g.trampolines[0x176AD0],accept)
+    g.stub(g.skill_resume,accept)
     def hit(row, valid=True):
         g.cpu.mem_write(c,bytes(184))
         g.put(c+12,a)
@@ -118,7 +118,7 @@ def hits(g):
         assert g.run(0x2B76CC,a,c,rows+16+56*row,7) == 17
         if not valid:
             write(g,c+52,'H',18)
-        assert g.run(0x176AD0,g.collision,c,g.enemy,0,0,0,0,0) == 42
+        assert g.run(g.skill_contact,g.collision,c,g.enemy,0,0,0,0,0) == 42
     return hit
 
 

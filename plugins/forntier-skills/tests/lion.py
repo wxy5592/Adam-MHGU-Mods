@@ -107,7 +107,7 @@ def combat(g):
         write(g, actor + 12820, "HBBHHh", 0, g.half(contact + 58), 0, 0, source, 5)
         return 1
 
-    g.stub(g.trampolines[0x176AD0], dispatch)
+    g.stub(g.skill_resume, dispatch)
     g.stub(g.trampolines.get(0x178B00, 0x178B00), incoming)
     g.stub(g.trampolines[0x2F0F04], lambda *_: 9)
     g.stub(0x2EDD2C, lambda *_: 1)
@@ -133,7 +133,7 @@ def combat(g):
         g.put(strike + 176, 0)
         g.put(strike + 180, 0)
         calls.clear()
-        assert g.run(0x176AD0, manager, strike, enemy, 0, 0, 0, 0, 0) == 42
+        assert g.run(g.skill_contact, manager, strike, enemy, 0, 0, 0, 0, 0) == 42
         assert calls == [(strike, enemy)]
 
     def hurt(power, kind=1, ally=False, settle=True):

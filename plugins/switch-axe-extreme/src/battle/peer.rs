@@ -1,14 +1,13 @@
-use super::{Battle, EXPLOSIONS, OWNER, scaled_gain};
+use super::{BATTLES, Battle, CONTACTS, EXPLOSIONS, controlled, scaled_gain};
 use crate::{
     WEAPON_ID, fx, motion, native,
     program::{self, DischargeTier},
     read,
 };
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
-use mhgu_sdk::weapon::style::{
-    self,
-    action::{self, MotionFrame},
-    remote,
+use mhgu_sdk::{
+    hunter,
+    motion::MotionFrame,
+    weapon::style::{action, remote},
 };
 
 const PHIAL_LIT: u8 = 1 << 2;
@@ -20,8 +19,6 @@ unsafe fn release(actor: u32) -> Option<u8> {
     let (group, slot) = unsafe { action::current(actor) };
     action::custom_id(group, slot).filter(|id| matches!(id, 60 | 63 | 75 | 85 | 86 | 177))
 }
-static PHIAL_STATE: AtomicU8 = AtomicU8::new(0);
-static PEERS: remote::PeerStates<Battle> = remote::PeerStates::new();
 
 pub(super) unsafe fn index_of(actor: u32) -> Option<usize> {
     unsafe { remote::Roster::current()?.peer_index(actor) }
@@ -29,27 +26,26 @@ pub(super) unsafe fn index_of(actor: u32) -> Option<usize> {
 
 impl Battle {
     unsafe fn peer(actor: u32, equipment: u32, index: usize) -> Self {
-        let mut battle = Self::new(equipment);
+        let mut battle = Self::new(equipment, index as u8);
         battle.peer = true;
-        battle.slot = (index + 1) as u8;
         battle.gauges.sword = unsafe { read::<u32>(actor, motion::SWORD_POSE) } != 0;
         battle
     }
 
-    pub(super) fn publish_phial(&self) {
+    pub(super) fn publish_phial(&self, actor: u32) {
         if !self.peer {
             let tier = self.gauges.discharge_tier() as u8;
             let lit = self.gauges.unlocked && self.gauges.light > 0;
-            PHIAL_STATE.store(tier | if lit { PHIAL_LIT } else { 0 }, Relaxed);
+            CONTACTS.with(actor, |c| c.phial = tier | if lit { PHIAL_LIT } else { 0 });
         }
     }
 }
 
 pub(super) unsafe fn hit(actor: u32) {
     if let Some(index) = unsafe { index_of(actor) } {
-        PEERS.update(index, actor, |saved, _| {
+        BATTLES.update_peer(index, actor, |saved, _| {
             if let Some(battle) = saved {
-                let kind = BLADE_KIND[index].load(Relaxed);
+                let kind = CONTACTS.with(actor, |c| c.kind);
                 if kind & 1 != 0 {
                     unsafe { battle.gauges.gain_light(scaled_gain(actor, 30)) };
                 }
@@ -61,14 +57,11 @@ pub(super) unsafe fn hit(actor: u32) {
     }
 }
 
-pub(super) static BLADE_KIND: [AtomicU32; remote::PLAYER_COUNT] =
-    [const { AtomicU32::new(0) }; remote::PLAYER_COUNT];
-
 unsafe extern "C" fn send_phial(actor: u32) -> u8 {
-    if actor != OWNER.load(Relaxed) {
+    if !controlled(actor) {
         return u8::MAX;
     }
-    let state = PHIAL_STATE.load(Relaxed);
+    let state = CONTACTS.with(actor, |c| c.phial);
     if unsafe { release(actor) }.is_some() && mhfz_sdk::flavor::enabled(mhfz_sdk::flavor::AXE_STUN) {
         state | STUN_RELEASE
     } else {
@@ -77,11 +70,13 @@ unsafe extern "C" fn send_phial(actor: u32) -> u8 {
 }
 
 unsafe fn with_peer_battle(actor: u32, index: usize, visit: impl FnOnce(&mut Battle, bool)) {
-    PEERS.update(index, actor, |saved, changed| unsafe {
+    BATTLES.update_peer(index, actor, |saved, changed| unsafe {
         let equipment = read(actor, 5060);
         let replaced = changed || saved.as_ref().is_some_and(|b| b.equipment != equipment);
         if replaced {
-            fx::clear((index + 1) as u8);
+            fx::clear(index as u8);
+            CONTACTS.remove(actor);
+            EXPLOSIONS.remove(actor);
             *saved = None;
         }
         let battle = saved.get_or_insert_with(|| Battle::peer(actor, equipment, index));
@@ -97,9 +92,9 @@ unsafe extern "C" fn receive_phial(actor: u32, bits: u8) {
         if bits == u8::MAX {
             // A native/older sender has no W08 snapshot. Retire only state that
             // actually came from the extension, leaving legacy action playback intact.
-            PEERS.update(index, actor, |saved, changed| {
+            BATTLES.update_peer(index, actor, |saved, changed| {
                 if changed || saved.as_ref().is_some_and(|b| b.peer_light.is_some()) {
-                    fx::clear((index + 1) as u8);
+                    fx::clear(index as u8);
                     *saved = None;
                 }
             });
@@ -128,15 +123,14 @@ unsafe extern "C" fn peer_frame(local: u32) {
         for index in 0..remote::PLAYER_COUNT {
             let actor = roster
                 .as_ref()
-                .and_then(|r| PEERS.live(index, r, WEAPON_ID))
+                .and_then(|r| BATTLES.live_peer(index, r, WEAPON_ID))
                 .unwrap_or(0);
-            PEERS.update(index, actor, |playback, changed| {
+            BATTLES.update_peer(index, actor, |playback, changed| {
                 if changed {
-                    fx::clear((index + 1) as u8);
-                    BLADE_KIND[index].store(0, Relaxed);
+                    fx::clear(index as u8);
                 }
                 let Some(battle) = playback else { return };
-                if !mhgu_sdk::weapon::style::hunter::visible_to(actor, local) {
+                if !hunter::visible_to(actor, local) {
                     battle.clear_visuals();
                     return;
                 }
@@ -162,12 +156,12 @@ unsafe extern "C" fn receive(actor: u32, id: u8) {
         let Some(index) = index_of(actor) else {
             return;
         };
-        if style::hunter::equipped_weapon(actor) != Some(WEAPON_ID) {
+        if hunter::equipped_weapon(actor) != Some(WEAPON_ID) {
             return;
         }
         with_peer_battle(actor, index, |battle, replaced| {
             if replaced {
-                EXPLOSIONS.with(|slots| slots[index + 1] = None);
+                EXPLOSIONS.remove(actor);
             }
             if read::<u8>(actor, 5) == 0 {
                 battle.start(actor, id);

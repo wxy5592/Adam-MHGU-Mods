@@ -3,9 +3,9 @@
 use super::{combat::get, enabled, flavor, sigils};
 use mhgu_sdk::{sync::Shared, weapon::style::hunter};
 
-// GU 176AD0. 1774F8 has already added physical and element. Preserve the
-// two original components for later part accounting. Resume at the original
-// 177500/04 (EEBD1AC0, EEB40AC2) for conversion, minimum and defense.
+// 177500 may rescale physical and element independently before converting
+// their sum. Add the separate contribution at 177508, preserving both parts.
+// The next VMRS consumes FPSCR even when the callback grants no bonus.
 // r5 = hunter, r6 = contact, r9 = monster, fp = BDD. s18 is GU's physical
 // ratio (178660 for arrows). sp+38h holds the original BAB60 row.
 core::arch::global_asm!(
@@ -21,22 +21,28 @@ core::arch::global_asm!(
 enter_crystal:
     push {r0-r3,ip,lr}
     vpush {d0-d7}
-    sub sp,sp,#8
+    sub sp,sp,#16
+    vmrs ip,fpscr
+    str ip,[sp,#8]
     vstr s18,[sp]
-    ldr ip,[sp,#152]
+    ldr ip,[sp,#160]
     str ip,[sp,#4]
     mov r0,r5
     mov r1,r6
     mov r2,r9
     mov r3,fp
     bl pair_crystal
-    add sp,sp,#8
+    ldr ip,[sp,#8]
+    vmsr fpscr,ip
+    add sp,sp,#16
     vpop {d0-d7}
     cmp r0,#0
     beq 1f
     vmov s2,r0
     vcvt.f32.u32 s2,s2
     vadd.f32 s0,s0,s2
+    vcvt.s32.f32 s2,s0
+    vcmpe.f32 s0,s4
 1:  pop {r0-r3,ip,lr}
     ldr ip,3f
 2:  ldr pc,[pc,ip]

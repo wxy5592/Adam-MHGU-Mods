@@ -9,6 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 STAGED = ROOT / "target/skills-fx"
 BANKS = {
+    "gap": ("gap.bin", [18, 12, 11, 16], [80, 40, 44, 50], 29, 4),
+    "ammo_save": ("ammo_save.bin", [10], [60], 3, 2),
+    "vampire": ("vampire.bin", [6, 6], [52, 52], 5, 3),
+    "shifuku": ("shifuku.bin", [7, 33, 8, 34, 2], [76, 82, 76, 82, 30], 26, 4),
+    "makunashi": ("makunashi.bin", [4, 8, 8], [40, 50, 50], 5, 2),
+    "adapt": ("adapt.bin", [4], [28], 2, 1),
+    "kougeki": ("kougeki.bin", [10, 6, 10, 6], [48, 42, 48, 42], 6, 5),
+    "kouryu": ("kouryu.bin", [3, 9], [30, 30], 7, 3),
     "moushin": ("moushin.bin", [6, 3, 8, 4, 9, 5], [20, 30, 20, 30, 20, 30], 12, 5),
     "garou": ("garou.bin", [2], [4], 1, 1),
     "lion": ("routes.bin", [41, 15, 8, 6], [60, 40, 60, 56], 11, 6),
@@ -76,12 +84,19 @@ def resources(tag):
     assert pel[cursor:] == bytes(4)
     assert [max(delay + frames for _, delay, frames in layers[start:start + count])
             for start, count in routes] == durations
+    if tag == "adapt":
+        assert models == [f"{namespace}/m{i}" for i in (0, 156, 0, 156)]
+        assert [(delay, life) for _, delay, life in layers] == [(0,24)]*2 + [(4,24)]*2
     if tag == "reflect":
         # Vita 81F4BF40 advances the mesh at the next two-frame tick.
         expected = [353, 88, 88, 59, 433, *range(98, 113, 2), 354, 354,
                     *range(98, 113), 76, 32, 33, 34,
                     353, 88, 88, *range(98, 113), 354, 354]
         assert models == [f"{namespace}/m{i}" for i in expected]
+    if tag == "moushin":
+        assert models[9:17] == models[21:29]
+        assert models[29] == models[34] == f"{namespace}/m182"
+        assert layers[29][1:] == (0, 20) and layers[34][1:] == (10, 20)
     if tag == "garou":
         assert models == [f"{namespace}/m0"] * 2
         assert all(bytes.fromhex("afdfffff") in efl for efl, _, _ in layers)
@@ -163,6 +178,19 @@ def draw_layers(g, nx, layers, tag):
                 continue
             assert age >= delay - 1, (index, age, delay)
             visible.append(age)
+            if tag == "moushin" and index in (9, 21):
+                size = math.hypot(*draws[0].basis_x)
+                if index == 9:
+                    second_size = size
+                else:
+                    assert math.isclose(size / second_size, .7 / .25, rel_tol=1e-5)
+            if tag == "moushin" and index in (29, 34) and 0xC90380 in g.hooks:
+                # PC 3017:32/31, short definition 80. M182 starts at 0/10,
+                # scrolls vertically and retains full alpha for all 20 frames.
+                p, = draws
+                assert p.rgb == (255, 90, 90) and p.alpha == 255, (index, age, p)
+                assert math.dist(p.uv, (0., (age - delay) / 60.)) < 1e-6
+                continue
             if tag == "lion" and index >= 56 and 0xC90380 in g.hooks:
                 # Compare the first visible draw at the same age with and without
                 # a depth target. Fallback must not push the aura behind the hunter.
@@ -186,6 +214,8 @@ def draw_layers(g, nx, layers, tag):
                 if 0xC90380 in g.hooks:
                     assert draws[0].position == (100., 120., 100.)
         assert visible, (index, delay, frames)
+        if tag == "moushin" and index in (29, 34) and 0xC90380 in g.hooks:
+            assert visible == list(range(delay, delay + frames)), (index, visible)
         if tag == "garou":
             assert visible == [0, 1, 2, 3]
         if tag == "reflect":

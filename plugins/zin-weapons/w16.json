@@ -1,0 +1,51 @@
+{
+  "weapon": 16,
+  "archive": "arc\\adam\\zin_ms",
+  "equipments": [
+    {
+      "id": 4099,
+      "name": "卫士磁斩锤",
+      "details": "以多层矿石包覆锤身的磁斩锤。强化至 Lv.3 后可派生为王牙磁斩锤【雷轰】。",
+      "model": "weapon\\adam\\zin_ms\\wk401",
+      "rarity": 2,
+      "price": 1500,
+      "price_change_level": 4,
+      "limit_level": 3,
+      "forge_recipe": { "materials": [[318, 5], [321, 5], [320, 2]] },
+      "derivations": [
+        { "level": 3, "target": 4100, "recipe": { "materials": [[1238, 4], [1244, 2], [1252, 3]] } }
+      ],
+      "levels": [
+        { "attack": 90, "defense": 10, "sharpness_type": 22, "sharpness_level": 0, "slots": 0, "upgrade_recipe": { "materials": [[323, 3], [319, 5], [318, 10]] } },
+        { "attack": 100, "defense": 15, "sharpness_type": 67, "sharpness_level": 2, "slots": 0, "upgrade_recipe": { "materials": [[325, 5], [320, 3]] } },
+        { "attack": 110, "defense": 18, "sharpness_type": 16, "sharpness_level": 2, "slots": 0, "upgrade_recipe": { "materials": [[329, 5], [320, 6], [321, 5]] } },
+        { "attack": 150, "defense": 25, "sharpness_type": 37, "sharpness_level": 6, "slots": 0, "upgrade_recipe": { "materials": [[334, 4], [329, 4]] } },
+        { "attack": 170, "defense": 25, "sharpness_type": 8, "sharpness_level": 6, "slots": 0, "upgrade_recipe": { "materials": [[1774, 1], [332, 2], [324, 5], [329, 5]] } },
+        { "attack": 220, "defense": 30, "sharpness_type": 66, "sharpness_level": 6, "slots": 0, "upgrade_recipe": { "materials": [[330, 5], [329, 6], [334, 3]] } },
+        { "attack": 250, "defense": 32, "sharpness_type": 9, "sharpness_level": 8, "slots": 0, "upgrade_recipe": { "materials": [[338, 4], [330, 4]] } },
+        { "attack": 320, "defense": 36, "sharpness_type": 6, "sharpness_level": 8, "slots": 0, "upgrade_recipe": { "materials": [[1775, 1], [333, 2], [338, 5], [330, 5]] } },
+        { "attack": 350, "defense": 40, "sharpness_type": 84, "sharpness_level": 8, "slots": 0 }
+      ]
+    },
+    {
+      "id": 4100,
+      "name": "王牙磁斩锤【雷轰】",
+      "details": "装入雷狼龙蓄电壳的磁斩锤。斩刃与锤面都能引出其中的雷电。",
+      "model": "weapon\\adam\\zin_ms\\zin",
+      "rarity": 3,
+      "price": 4000,
+      "price_change_level": 3,
+      "limit_level": 3,
+      "element": 3,
+      "levels": [
+        { "attack": 125, "element_value": 33, "sharpness_type": 14, "sharpness_level": 4, "slots": 1, "upgrade_recipe": { "materials": [[1241, 3], [394, 4]] } },
+        { "attack": 135, "element_value": 36, "sharpness_type": 64, "sharpness_level": 6, "slots": 1, "upgrade_recipe": { "materials": [[1239, 4], [1245, 2], [1253, 3], [1255, 1]] } },
+        { "attack": 165, "element_value": 40, "sharpness_type": 1, "sharpness_level": 6, "slots": 1, "upgrade_recipe": { "materials": [[1258, 3], [1256, 1], [1253, 3]] } },
+        { "attack": 205, "element_value": 45, "sharpness_type": 7, "sharpness_level": 8, "slots": 1, "upgrade_recipe": { "materials": [[1240, 4], [1246, 2], [1254, 3], [1251, 1]] } },
+        { "attack": 265, "element_value": 47, "sharpness_type": 80, "sharpness_level": 10, "slots": 1, "upgrade_recipe": { "materials": [[1492, 3], [1249, 2], [1240, 4]] } },
+        { "attack": 295, "element_value": 49, "sharpness_type": 98, "sharpness_level": 10, "slots": 1, "upgrade_recipe": { "materials": [[1259, 3], [1257, 1], [1254, 3]] } },
+        { "attack": 315, "element_value": 51, "sharpness_type": 67, "sharpness_level": 10, "slots": 1 }
+      ]
+    }
+  ]
+}

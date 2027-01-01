@@ -10,6 +10,16 @@ use mhgu_resource::{
 use std::{fs, path::Path};
 
 fn weapon_parts(dat: &Path, material: &Path, archive: &str, name: &str) -> Result<(Vec<Asset>, Rig)> {
+    parts(dat, material, archive, name, r"weapon\frontier\tonfa")
+}
+
+pub(crate) fn parts(
+    dat: &Path,
+    material: &Path,
+    archive: &str,
+    name: &str,
+    namespace: &str,
+) -> Result<(Vec<Asset>, Rig)> {
     let archive = read(&dat.join("extend").join(archive))?;
     let model = pac::decode(pac::mha_member(&archive, &format!("{name}.bin"))?.to_vec())?;
     let rig = Rig::parse(&pac::member(&model, 1)?)?;
@@ -18,7 +28,7 @@ fn weapon_parts(dat: &Path, material: &Path, archive: &str, name: &str) -> Resul
         rig.roots.len() == 2,
         "expected a separate root for each tonfa"
     );
-    let primary = format!(r"weapon\frontier\tonfa\{name}");
+    let primary = format!(r"{namespace}\{name}");
     let mut assets = package::material_assets(&mesh, &pac::member(&model, 2)?, &primary, material)?;
     let secondary = format!("{primary}_off");
     let mrl = assets
@@ -35,15 +45,19 @@ fn weapon_parts(dat: &Path, material: &Path, archive: &str, name: &str) -> Resul
         kind: arc::MATERIAL,
         data: offhand_material,
     });
+    // wi529 objects 1/3 are animated, additive UV overlays. Their static
+    // coordinates sample a tiny patch of the atlas, not a surface colour.
+    let base_only = name == "wi529";
     for (name, root) in [primary, secondary].into_iter().zip(&rig.roots) {
         assets.push(Asset {
             name,
             kind: arc::MODEL,
-            data: crate::model::convert_part(
+            data: crate::model::convert_objects(
                 &mesh,
                 &rig,
                 crate::model::TextureV::Source,
                 Some(*root),
+                |i| !base_only || matches!(i, 0 | 2),
             )?,
         });
     }
@@ -170,11 +184,14 @@ pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Re
     let actions = hunter::actions(dat, hunter::Weapon::Tonfa)?;
     let at = actions.len() - 152 + (1452 - 1400);
     let [b, g, r, a] = actions[at..at + 4].try_into().unwrap();
-    assets.push(Asset {
-        name: r"GUI\frontier_tf\gauge".into(),
-        kind: arc::TEXTURE,
-        data: hud::texture(dat, [r, g, b, a])?,
-    });
+    let [gauge, hiden] = hud::textures(dat, [r, g, b, a])?;
+    for (name, data) in [(r"GUI\frontier_tf\gauge", gauge), (r"GUI\frontier_tf\gauge6", hiden)] {
+        assets.push(Asset {
+            name: name.into(),
+            kind: arc::TEXTURE,
+            data,
+        });
+    }
     save(&output.join("tonfa.arc"), arc::encode(&assets)?)?;
     save(&output.join("tonfa.ftfa"), actions)?;
     save(&output.join("frontier_tf_sound.flse"), timeline)

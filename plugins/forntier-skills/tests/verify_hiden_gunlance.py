@@ -81,6 +81,63 @@ def source(path, dat):
     print("Vita: 5 ranks, 3 families, Load Up, Q020, ignition expiry and both ignition paths passed")
 
 
+def steady(args, reverse, family):
+    """Commit FSK1 while HID1 already owns a full live chamber."""
+    from verify_steady_shot import set_rank, weapon
+    g = menu.start(args, reverse, True)
+    select_character(g, 0)
+    a, eq, peer = hunters(g)
+    g.actor, g.eq = a, eq
+    g.put(a, 0x174E110)
+    g.put(a+4, 1)
+    g.put(a+5068, 1)
+    g.put(a+5078, 0x640064)
+    g.put(0x188AD90, g.alloc(512))
+    g.put(g.get(0x188AD90)+164, g.alloc(4000))
+    g.put(eq+396, g.alloc(1200))
+    weapon(g, 9)
+    stock, full = STOCK[family], HIDEN[family]
+    write(g, eq+362, "3h", family, 1, stock)
+    write(g, eq+854, "3h", family, 1, stock)
+    write(g, a+11138, "BBBB", stock, stock, stock, 0x77)
+    write(g, 0x281F08, "2I", 0xECBD8B04, 0xE8BD88F0)
+    g.cpu.ctl_remove_cache(0x281EF8, 0x281F10)
+    _, change, _ = api(g)
+    setter = dict(replay.symbols(PAIR / "target/armv7a-none-eabi/release/libpaired_weapons.so",
+                                 menu.BASE))["flavor_set"]
+
+    def check(target, cap, loaded):
+        for _ in range(2):
+            g.run(0x281EF8, a)
+            actual = (g.half(eq+854), g.half(eq+858), g.half(a+11140), g.half(a+11138))
+            expected = (target, cap, 0x7700+cap, loaded*0x101)
+            assert actual == expected, (family, actual, expected)
+
+    assert change(9, 4)
+    check(family, full, stock)
+    g.run(0x2AD4F4, a, full)
+    set_rank(g, 1)
+    assert g.half(a+11138) == full*0x101
+    check(family, full+1, full)
+    g.run(0x2AD4F4, a, 1)
+    check(family, full+1, full+1)
+    set_rank(g, 0)
+    check(family, full, full)
+    assert change(9, 0)
+    check(family, stock, stock)
+    other = (family+1) % 3
+    assert g.run(setter, 313+other, 1)
+    loaded = min(stock, STOCK[other])
+    check(other, STOCK[other], loaded)
+    set_rank(g, 2)
+    check(other, STOCK[other]+1, loaded)
+    assert g.run(setter, 313+other, 0)
+    check(family, stock+1, loaded)
+    set_rank(g, 0)
+    check(family, stock, loaded)
+    print("HID1, FSK1 Load Up, full magazine, sigil 75 and restoration passed", reverse, family)
+
+
 def magazine(args, reverse, flavor):
     g = menu.start(args, reverse, flavor)
     select_character(g, 0)
@@ -152,7 +209,7 @@ def cooldown(sdk):
     g.load(GL / "gunlance_extreme.nro", base)
     symbols = dict(replay.symbols(GL / "target/armv7a-none-eabi/release/libgunlance_extreme.so", base))
     fire = next(pc for key, pc in symbols.items() if key.endswith("19set_wyvern_cooldown"))
-    encode = next(pc for key, pc in symbols.items() if "6battle12encode_state" in key)
+    encode = next(pc for key, pc in symbols.items() if key.partition(".llvm.")[0].endswith("6battle12encode_state"))
     for fortress in (False, True):
         if fortress:
             select(g, "要塞", "要塞+2")
@@ -188,7 +245,13 @@ if __name__ == "__main__":
     parser.add_argument("dat", type=Path)
     parser.add_argument("--plugin", type=Path, default=PAIR / "paired_weapons.nro")
     parser.add_argument("--skills", type=Path, default=replay.PLUGIN)
+    parser.add_argument("--steady-only", action="store_true")
     args = parser.parse_args()
+    for reverse in (False, True):
+        for family in range(3):
+            steady(args, reverse, family)
+    if args.steady_only:
+        sys.exit(0)
     source(args.vita, args.dat)
     cooldown(args.sdk)
     for reverse in (False, True):

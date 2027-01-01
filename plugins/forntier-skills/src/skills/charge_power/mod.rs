@@ -31,6 +31,9 @@ fn first_add(weapon: u8, add: u16) -> u16 {
         (0, 10) => 7,
         (0, 15) => 10,
         (0, 20) => 13,
+        (2, 7) => 5,
+        (2, 10) => 7,
+        (2, 12) => 8,
         (7, 9) => 6,
         (7, 18) => 12,
         (7, 14) => 9,
@@ -144,6 +147,24 @@ fn imported(weapon: u8, state: u8, motion: u16, body: bool) -> u16 {
     }
 }
 
+// PC +984, weapon 2. Each row is the SDT index reported during STA1,
+// independent of the GU template, motion power or current recoil state.
+fn hammer(actor: u32, state: u8) -> u16 {
+    match mhfz_sdk::flavor::hammer::Snapshot::for_slot(actor, state) >> 16 {
+        8 | 10 | 116 => 6,
+        9 | 13 | 14 | 148 => 2,
+        11 => 14,
+        200 | 259 => 10,
+        12 | 123 | 215 | 217 => 4,
+        15 => 8,
+        199 | 258 => 7,
+        149 | 219 => 12,
+        214 | 218 => 3,
+        216 => 5,
+        _ => 0,
+    }
+}
+
 unsafe fn remember(actor: u32, contact: u32, row: u32, weapon: u8) {
     unsafe {
         let (group, slot) = action::current(actor);
@@ -153,7 +174,11 @@ unsafe fn remember(actor: u32, contact: u32, row: u32, weapon: u8) {
             _ => None,
         };
         let add = if let Some(state) = action::custom_id(group, slot) {
-            imported(weapon, state, read(row, 4), hand.is_some())
+            if weapon == 2 && hand.is_some() {
+                hammer(actor, state)
+            } else {
+                imported(weapon, state, read(row, 4), hand.is_some())
+            }
         } else if hand.is_some() {
             // GU 270D98 computes base + 56 * index. Reject common rows,
             // stack copies and unrelated resources even at identical power.
@@ -277,6 +302,7 @@ unsafe fn apply(event: Event<'_>) {
             }
             Event::BeforeStrike {
                 contact,
+                independent_elements,
                 motion_add,
                 element_factor,
                 ..
@@ -288,7 +314,7 @@ unsafe fn apply(event: Event<'_>) {
                 let add = if first { first_add(weapon, add) } else { add };
                 motion_add.set(motion_add.get().saturating_add(add));
                 let flags: u32 = read(contact, 72);
-                if flags & 0x2f0 != 0 && flags & 0x20007 == 0 {
+                if flags & 0x2f0 != 0 && (flags & 0x20007 == 0 || independent_elements) {
                     element_factor.set(
                         element_factor.get()
                             * match (weapon, first) {

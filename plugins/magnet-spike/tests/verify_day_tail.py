@@ -65,11 +65,23 @@ def gu(g,actor,hit,monster,status,part,collision,shapes):
             g.cpu.mem_write(status+957,bytes([stage]))
             g.cpu.mem_write(part+8,bytes([index]))
             g.put(hit+132,shapes[rf"player\hit\frontier_ms\melee_{shape}"])
-            for reg,val in ((4,hit),(5,actor),(6,row),(8,part),(9,collision),(11,monster)):
+            # This fixture enters GU below the main dispatch. Feed the real
+            # AWPH subscriber an isolated PhysicalInput, then check GU's scale.
+            source = row
+            if 0x16DC78 in g.hooks:
+                assert 0x1781E4 not in g.hooks
+                ctx, inputs, source = g.alloc(40), g.alloc(16), g.alloc(16)
+                g.cpu.mem_write(ctx, struct.pack("<3I2H6I", actor, hit, monster, g.half(hit+52),
+                                                 0, collision, part, 0, 0, 0, 0))
+                g.cpu.mem_write(inputs, struct.pack("<IIff", 50, 40, 100., 0.))
+                g.run(g.weapon_physical, ctx, inputs)
+                assert struct.unpack("<IIff", g.cpu.mem_read(inputs,16)) == (expected,40,100.,0.)
+                g.cpu.mem_write(source, bytes([g.get(inputs),g.get(inputs+4)]))
+            for reg,val in ((4,hit),(5,actor),(6,source),(8,part),(9,collision),(11,monster)):
                 g.cpu.reg_write(arm.UC_ARM_REG_R0+reg,val)
             g.cpu.reg_write(arm.UC_ARM_REG_S0,0x42c80000)
             g.cpu.reg_write(arm.UC_ARM_REG_S1,0)
-            g.run(0x1781e4,collision,monster,row,g.alloc(4),until=0x1781f8)
+            g.run(0x1781e4,collision,monster,source,g.alloc(4),until=0x1781f8)
             scale=struct.unpack("<f",struct.pack("<I",g.cpu.reg_read(arm.UC_ARM_REG_S0)))[0]
             assert abs(scale-expected/100)<1e-6,(scale,day,kind,stage,index,shape)
             assert g.cpu.mem_read(row,2)==bytes([50,40])

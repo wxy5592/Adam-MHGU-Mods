@@ -7,7 +7,7 @@ use mhgu_sdk::{
     },
 };
 
-static KICKS: MotionBanks<1> = MotionBanks::new([cr"player\mot\frontier_shuren\kicks"]);
+pub(in crate::skills) static KICKS: MotionBanks<1> = MotionBanks::new([cr"player\mot\frontier_shuren\kicks"]);
 
 // 53A06C normally takes a logical request and encodes it via vtable+188.
 // MotionBanks already supplied a packed slot. Enter the identical layer setter
@@ -58,6 +58,9 @@ pub(super) unsafe fn start(actor: u32, address: u32, flags: u32) {
             return;
         }
         let flying = matches!(action::previous(actor), (2, 2 | 13..=15));
+        if !KICKS.is_preloaded(0) {
+            return;
+        }
         let Some(packed) = KICKS.encode(actor, 0, flying as u8) else {
             return;
         };

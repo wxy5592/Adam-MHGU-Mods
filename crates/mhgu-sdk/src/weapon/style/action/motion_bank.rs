@@ -85,6 +85,14 @@ impl<const GROUPS: usize> MotionBanks<GROUPS> {
         unsafe { self.resource(group, u32::from(slot)) };
     }
 
+    /// Test the retained cache before encoding on a path that must not load.
+    /// A successful preload holds the resource for the process lifetime.
+    pub fn is_preloaded(&self, group: usize) -> bool {
+        self.resources
+            .get(group)
+            .is_some_and(|bank| bank.load(Ordering::Acquire) != 0)
+    }
+
     /// Resolve the caller's group from a packed GU motion ID.
     ///
     /// # Safety

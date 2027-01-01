@@ -73,7 +73,21 @@ def controller(sdk):
     tick = g.style_update(desc)
     def probe(s):
         return AXE_BASE + symbol(ROOT / BUILD / "libswitch_axe_extreme.so", b"6battle"+s)
-    hud, kind, hit = map(probe, (b"3HUD", b"10BLADE_KIND", b"3hit"))
+    hud, hit = map(probe, (b"3HUD", b"3hit"))
+    if b"6battle8CONTACTS" in (ROOT / BUILD / "libswitch_axe_extreme.so").read_bytes():
+        # bb7437a release ELF, local HunterStates slot. Only seed the
+        # blade contact flag. Run the actual hit and gauge callbacks.
+        contacts = probe(b"8CONTACTS")
+        assert g.get(contacts + 4) in (0, a)
+        kind = contacts + 24
+    else:
+        kind = probe(b"10BLADE_KIND")
+    # HIT1 on_contact receives a HitContext rather than a raw actor.
+    ctx = a
+    if b"mhgu::HunterHitV1" in AXE.read_bytes():
+        ctx = g.alloc(16)
+        g.put(ctx, a)
+        g.put(ctx + 4, a + 12320)
     g.stub(0x2B6E5C, lambda *_: action(1, 0))
     g.stub(0x2A69DC, lambda *_: 0)
     g.cpu.hook_del(g.traps.pop(0x283238))
@@ -110,13 +124,13 @@ def controller(sdk):
         for skill,normal,bonus in [(0,6,2),(152,7,2),(153,4,1)]:
             enter(0)
             g.put(kind,1)
-            g.run(hit,a)
+            g.run(hit,ctx)
             frame(2)
             assert g.get(a+13100)==50+normal+active*bonus,(rank,skill,g.get(a+13100))
             expected=150+normal+(active and skill!=153)
             assert g.half(hud)==expected,(rank,skill,g.half(hud),expected)
             g.put(kind,2)
-            g.run(hit,a)
+            g.run(hit,ctx)
             frame(4)
             assert g.half(hud)==expected
         skill=0

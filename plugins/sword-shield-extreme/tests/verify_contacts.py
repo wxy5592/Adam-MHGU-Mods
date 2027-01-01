@@ -6,10 +6,10 @@ import zlib
 
 from verify_port import ROOT, Scene, float_bits
 from verify_style import CHANGE_ACTION, ENCODE, SNS_DRAW_ROUTE, quest_entries
-from damage_target import damage_target
+from damage_target import check_hitzone_weights, damage_target
 
 
-def replay(check_flavor=None, *, azure=None, native=False, extra_resources=None):
+def replay():
     vtable = 0x174A354
     s = Scene(1, "sword-shield", vtable)
     g, a = s.g, s.actor
@@ -47,7 +47,8 @@ def replay(check_flavor=None, *, azure=None, native=False, extra_resources=None)
         s.stub(address, lambda size, *_: g.alloc(size))
     groups, shapes = {}, {}
     nx = ROOT / "dist/sword-shield-extreme/romfs/nativeNX"
-    def load_shape(name, content):
+    for path in (nx / "player/hit/frontier_sns").glob("*.hts"):
+        content = path.read_bytes()
         obj, raw = g.alloc(112), g.alloc(len(content))
         g.cpu.mem_write(raw, content)
         g.put(obj, shape_vt)
@@ -55,25 +56,15 @@ def replay(check_flavor=None, *, azure=None, native=False, extra_resources=None)
         g.put(obj + 100, raw)
         assert g.run(0x16A1D8, obj) == 1
         groups[obj] = g.get(g.get(obj + 104))
-        shapes[name] = obj
-
-    for path in (nx / "player/hit/frontier_sns").glob("*.hts"):
-        load_shape(path.stem, path.read_bytes())
-    if native:
-        load_shape("retail", next(zlib.decompress(raw) for name, kind, raw in quest_entries("w01.arc")
-                                  if kind == 0x5653C1B0 and name.endswith(b"pl_we01_hitsize")))
-    # GU's loader allocates a pointer array for the groups, including w01's shield.
-    g.stub(getter, lambda obj, i, *_: g.get(g.get(obj + 104) + 4 * i)
-           if i < g.get(g.get(obj + 100) + 8) else 0)
+        shapes[path.stem] = obj
+    g.stub(getter, lambda obj, i, *_: groups[obj] if i == 0 else 0)
     from weapon_feedback import Feedback, load_pad_bank
-    def resource(_, kind, path, mode):
+    def resource(_, kind, path, __):
         if kind == 0x2125D8C:
             return load_pad_bank(g, path)
-        if kind == 0x1857810:
-            return shapes[g.string(path).split("\\")[-1]]
-        return extra_resources(g, kind, g.string(path), mode) if extra_resources else 0
+        return shapes[g.string(path).split("\\")[-1]] if kind == 0x1857810 else 0
     g.stub(load, resource)
-    g.put(a + 12700, shapes["retail" if native else "blade_6"])
+    g.put(a + 12700, shapes["blade_6"])
     monster, status, _, _, collision, credit = damage_target(g, vtable)
     # Neutral equipment with base attack 100. GU resolves the collision and HP;
     # the shared target supplies a neutral hitzone and suppresses visual reactions.
@@ -93,30 +84,17 @@ def replay(check_flavor=None, *, azure=None, native=False, extra_resources=None)
 
     def resolve(hit, power, center):
         g.put(collision + 10288, 0)
-        count = 8 if g.get(hit + 132) == shapes["round_force"] else 1
-        assert g.run(g.hooks[0x1696FC], hit) == count
+        assert g.run(g.hooks[0x1696FC], hit) == 1
         before = g.get(status + 880)
-        credited = len(credit)
         g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 2, *center))
         g.run(0x16C0C0, collision, hit, monster)
-        if power is None:
-            assert len(credit) == credited and g.get(status + 880) == before, (center, credit)
-            return
-        assert len(credit) == credited + 1, (center, credit)
-        assert g.half(status + 1160) == power, (power, g.half(status + 1160), credit)
+        assert g.half(status + 1160) == power, (power, credit)
         assert credit[-1] == (0, 0, power)
         g.run(0x97DDC, monster)
         assert g.get(status + 880) == before - power
         g.run(0x9D67C, monster)
 
     sword = a + 12320
-    if azure is not None:
-        waves = []
-        s.stub(0x1696E4, lambda hit, *_: waves.append(hit))
-        s.stub(g.originals[0x16ABAC], lambda *_: 0)
-        azure(s, tick, waves, collision, resolve, native)
-        assert bytes(g.cpu.mem_read(data, len(hdp))) == hdp
-        return
     s.action(16, 0x8037)
     g.put(a + 13096, 0)
     g.put(a + 13104, 0)
@@ -127,6 +105,7 @@ def replay(check_flavor=None, *, azure=None, native=False, extra_resources=None)
     tick(24)
     assert (g.half(sword + 56), g.get(sword + 132)) == (31, shapes["blade_6"])
     assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 8)
+    check_hitzone_weights(g, sword, (125, 0))
     resolve(sword, 31, (0, 0, 50))
     waves = []
     s.stub(0x1696E4, lambda hit, *_: waves.append(hit))
@@ -209,6 +188,8 @@ def replay(check_flavor=None, *, azure=None, native=False, extra_resources=None)
     g.put(collision + 10288, 0)
     assert g.run(g.hooks[0x1696FC], forward) == 1
     assert g.run(g.hooks[0x1696FC], ring) == 8
+    for hit in (forward, ring):
+        check_hitzone_weights(g, hit, (125, 0))
     print("Independent status rolls and overlapping forward/ring contacts passed")
 
     s.action(16, 0x802F)
@@ -228,6 +209,8 @@ def replay(check_flavor=None, *, azure=None, native=False, extra_resources=None)
     assert g.run(0x169548, sword) == 200
     assert g.get(sword + 48) & 0x20000 and g.half(sword + 144) == 100
     assert g.get(sword + 72) == 16 and g.half(sword + 80) == 21
+    check_hitzone_weights(g, sword, (0, 100))
+    check_hitzone_weights(g, forward, (125, 0))
     # The damage fixture stubs affinity for earlier neutral hits. Restore GU's
     # resolver for this explicit guaranteed-critical strike.
     affinity = g.originals.get(0x17885C, 0x17885C)
@@ -425,16 +408,16 @@ def replay(check_flavor=None, *, azure=None, native=False, extra_resources=None)
     assert g.half(sword + 56) == 21
     assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 6)
     assert g.get(shield + 48) & 0x08000000
+    check_hitzone_weights(g, shield, (0, 100))
+    check_hitzone_weights(g, sword, (125, 0))
     g.put(ratio, float_bits(0.1))
     g.run(g.hooks[0x178030], 0, sword, monster, part, 0, a, ratio, ratio)
     tick(28)
     assert g.half(a + 9482) == 0x8005
 
     assert bytes(g.cpu.mem_read(data, len(hdp))) == hdp
-    if check_flavor is not None:
-        check_flavor(s, tick, waves, collision)
     print(
-        "w01: blade 31 + wave 8 HP, shield KO 13, no sharpness cost and 40/50 HP without/with affinity passed"
+        "w01: 31/16 blade and wave power, 125/0 vs 0/100, shield KO 13 and no sharpness cost passed"
     )
 
 

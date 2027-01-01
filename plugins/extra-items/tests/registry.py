@@ -26,7 +26,7 @@ def replay(plugin):
     g = setup({SAVE: g.files[SAVE]})
     assert not registered(g), 'fixture item leaked into release'
     load(g, native)
-    assert g.run(0x199048, g.box, ID) == 0
+    assert g.run(0x199048, g.box, ID) == 10000
     native = stream(g)
     save(g)
     g = setup({SAVE: g.files[SAVE]}, plugin=plugin)

@@ -21,12 +21,7 @@ pub(super) fn changed() {
 
 #[cfg(skill_fx)]
 pub(in crate::skills) unsafe fn play(actor: u32, variant: u16) {
-    use mhgu_sdk::weapon::style::particle::{self, Anchor, Bank};
-    const ROUTES: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/target/skills-fx/hiden.bin"
-    ));
-    static BANK: Bank = Bank::new(cr"effect\frontier_hiden\particles", ROUTES);
+    use mhgu_sdk::weapon::style::particle::{self, Anchor};
     if variant != 0 || !unsafe { hunter::in_displayed_area(actor) } {
         return;
     }
@@ -36,7 +31,7 @@ pub(in crate::skills) unsafe fn play(actor: u32, variant: u16) {
         let point = particle::transform_offset(&matrix, [10., -2., 190.]);
         if point.iter().all(|v| v.is_finite()) {
             let roll = unsafe { particle::random_u32() } as u16;
-            unsafe { BANK.emit(0, Anchor::RotatedWorld(point, [0, 0, roll])) };
+            unsafe { super::BANK.emit(0, Anchor::RotatedWorld(point, [0, 0, roll])) };
         }
     }
 }

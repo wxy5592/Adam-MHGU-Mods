@@ -128,6 +128,84 @@ def native(g):
     print("GU native styles, stage caps, two truncations, stale timers and finisher isolation passed", sorted(tested))
 
 
+def snapshot(g):
+    # Simulate only the resident controller's actor-specific HMS1 query.
+    dti, name, api_ptr, query = (g.alloc(n) for n in (40, 40, 4, 4))
+    g.cpu.mem_write(name, b"frontier::HammerSnapshotV1\0")
+    g.cpu.mem_write(dti + 32, b"HMS1")
+    g.put(dti + 36, api_ptr)
+    g.put(api_ptr, query)
+    g.hammer_view = 0
+    g.stub(query, lambda actor, *_: g.hammer_view if actor == g.actor else 0)
+    g.run(0x7AEDCC, dti, name, 0, 0, 0, 0, 0)
+
+
+def travel(g):
+    import thunder
+    from verify_style import api_for
+    snapshot(g)
+    thunder.watch(g)
+    query = g.get(api_for(g, b"adam::HammerTravelV1", b"HMT1"))
+    g.hammer_view = 5 | 512
+    action(g, 4 | 0x8000, 0)
+    assert g.run(query, g.actor) == 0
+    thunder.activate(g)
+    for slot in (4, 49):
+        action(g, slot | 0x8000, 0)
+        g.hammer_view = slot + 1
+        assert g.run(query, g.actor) == 0
+        g.hammer_view |= 512
+        assert g.run(query, g.actor) == 0x3F000000  # Common drawn-movement bonus 0.5.
+        assert g.run(query, g.remote) == 0
+    action(g, 12 | 0x8000, 0)
+    assert g.run(query, g.actor) == 0
+    print("PASS w02 HMT1: E494, standing, moving, stale action and peer")
+
+
+def extreme(g):
+    change = api(g)[1]
+    snapshot(g)
+
+    def visit(slot, instant=False, source=None):
+        src = {144: 43, 131: 31}.get(slot, slot) if source is None else source
+        g.hammer_view = (src + 1) | (int(instant) << 8)
+        action(g, slot | 0x8000, 120)
+
+    for level, base in ((3, 113), (4, 123)):
+        assert change(2, level)
+        for charge, release in ((4, 20), (12, 46), (49, 54), (42, 144)):
+            visit(charge)
+            assert attack(g) == base
+            visit(release, True)
+            assert attack(g) == (159 if level == 4 else base)
+            assert attack(g, True) == 103
+            tick(g)
+            assert attack(g) == (159 if level == 4 else base)
+            visit(1)
+            assert attack(g) == base
+    visit(4)
+    visit(20, True)
+    for slot in (21, 22, 131):
+        visit(slot, True)
+        assert attack(g) == 159
+    write(g, g.actor + 4180, "B", 8)
+    tick(g)
+    assert attack(g) == 123
+    visit(49)
+    visit(54, True, source=53)
+    assert attack(g) == 123
+    visit(4)
+    visit(20, False)
+    assert attack(g) == 123
+    visit(4)
+    visit(20, True)
+    assert change(2, 0) and attack(g) == 103
+    assert change(2, 4)
+    tick(g)
+    assert attack(g) == 123
+    print("PASS w02 HMS1: release, follow-ups, alias, stale slot, area, toggle and owner")
+
+
 def assets():
     folder = reflect_fx.NX / "effect/frontier_hiden"
     for index, (mesh, delay, length) in enumerate(
@@ -176,4 +254,6 @@ if __name__ == "__main__":
     source(vita)
     assets()
     native(setup(sdk))
+    extreme(setup(sdk))
+    travel(setup(sdk))
     visuals(sdk)

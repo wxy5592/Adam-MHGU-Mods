@@ -6,7 +6,7 @@ import menu
 
 from gu_replay import STACK, STOP
 from unicorn import arm_const as arm
-from verify_style import MANAGER, SAVE, api_for, character_save, style_descriptor
+from verify_style import MANAGER, SAVE, api_for, style_descriptor
 
 sites = {0x2EE5B8, 0x2EE9C4}
 
@@ -134,7 +134,8 @@ def verify_parry(g, long_sword=None):
 
     Pass a matching long_sword_extreme.nro Path for the full guard policy.
     """
-    g = g.reboot({SAVE: character_save({7: 12})})
+    from verify_skills import selected_styles
+    g = g.reboot({SAVE: selected_styles(g, {7: 12})})
     menu.set_gouhou(g)
     actor, eq = g.actor, g.eq
     seen = []

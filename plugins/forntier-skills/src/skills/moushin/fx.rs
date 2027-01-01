@@ -5,14 +5,14 @@ use mhgu_sdk::weapon::style::{
     remote::Roster,
     sound,
 };
-static BANK: Bank = Bank::new(
+pub(in crate::skills) static BANK: Bank = Bank::new_async(
     cr"effect\frontier_moushin\particles",
     include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/target/skills-fx/moushin.bin"
     )),
 );
-static RISE: sound::Bank = sound::Bank::new(cr"sound\se\pl\frontier_moushin\rise");
+pub(in crate::skills) static RISE: sound::Bank = sound::Bank::new_async(cr"sound\se\pl\frontier_moushin\rise");
 
 core::arch::global_asm!(".hidden moushin_emit");
 #[inline(never)]

@@ -11,5 +11,5 @@ doctest = false
 [dependencies]
 libm = "0.2"
 mhgu-forge = "1.5.0"
-mhgu-sdk = { path = "../../crates/mhgu-sdk" }
-mhfz-sdk = { path = "../../crates/mhfz-sdk" }
+mhgu-sdk = { path = "../../crates/companions/mhgu-sdk" }
+mhfz-sdk = { path = "../../crates/companions/mhfz-sdk" }

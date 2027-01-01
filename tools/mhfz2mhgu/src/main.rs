@@ -7,7 +7,10 @@ mod hunter_hud;
 use mhfz2mhgu::{model, sound};
 mod motion;
 mod package;
+mod relics;
 mod tonfa;
+mod zin;
+mod guan;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -43,9 +46,53 @@ impl ModelArchive {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Convert Extreme Hammer motion, collision, sound and effect data.
+    Hammer {
+        dat: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Convert the paired Extreme light bowgun motion banks and w05 combat data.
+    LightBowgun {
+        dat: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Retarget a Frontier Guanzorumu switch axe to GU w08's native g20 motions.
+    GuanAxe {
+        dat: PathBuf,
+        #[arg(long)]
+        romfs: PathBuf,
+        #[arg(long, value_parser = ["wi759", "wi760"])]
+        model: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Build the supplemental weapon appearance archives and Zinogre bolt assets.
+    ZinWeapons {
+        dat: PathBuf,
+        #[arg(long)]
+        material_template: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Convert both shared T222 kick motions from the client's dat directory.
     ShurenMotions {
         dat: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// T184 Adaptation, impact flash from 3010:2.
+    AdaptEffects {
+        effect_bin: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
     },
@@ -137,6 +184,46 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// E453/E454 ammunition conservation flash.
+    AmmoSaveEffects {
+        effect_bin: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// E523 distance markers, activation, sustained aura and sound.
+    GapEffects {
+        effect_bin: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Convert E460/E461 hit effects from MHF-Z.
+    VampireEffects {
+        effect_bin: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Convert E520 sustained effects from MHF-Z.
+    MakunashiEffects {
+        effect_bin: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Convert E514 guard and sustained effects from MHF-Z.
+    ShifukuEffects {
+        effect_bin: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Convert E516 stage effects from MHF-Z.
     MoushinEffects {
         effect_bin: PathBuf,
@@ -144,6 +231,16 @@ enum Command {
         gu_weapon: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
+    },
+    /// Convert the two evasion skills, keeping separate particle banks.
+    EvasionEffects {
+        effect_bin: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        sharpness: bool,
     },
     /// Convert E494 activation and sustained lightning from MHF-Z.
     ThunderEffects {
@@ -287,6 +384,18 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// E453/E454: sequences 4:27 to 4:30.
+    AmmoHud {
+        dat: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Extract the static skill status icons used by the plugin from PC mhf.bin.
+    SkillHud {
+        dat: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Extract the dual-equipment Hiden status icon from PC mhf.bin.
     HidenHud {
         dat: PathBuf,
@@ -346,6 +455,14 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Convert the three relics and original event Magnet Spike from wk000.
+    FrontierRelics {
+        archive: PathBuf,
+        #[arg(long)]
+        material_template: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Convert an original Frontier weapon model, skeleton and textures to a GU ARC.
     WeaponModel {
         archive: PathBuf,
@@ -397,9 +514,19 @@ fn save(path: &Path, bytes: Vec<u8>) -> Result<()> {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::GuanAxe { dat, romfs, model, output } => {
+            save(&output, guan::build(&dat, &romfs, &model)?)
+        }
+        Command::ZinWeapons { dat, material_template, gu_weapon, output } => {
+            zin::build(&dat, &material_template, &output)?;
+            hunter_fx::zin_bolt(&dat.join("effect.bin"), &output.join("bolt"), &gu_weapon)
+        }
         Command::ShurenMotions { dat, output } => {
             fs::write(output, hunter::shuren_motions(&dat)?)?;
             Ok(())
+        }
+        Command::AdaptEffects { effect_bin, gu_weapon, output } => {
+            hunter_fx::adapt(&effect_bin, &output, &gu_weapon)
         }
         Command::KatsuEffects { effect_bin, gu_weapon, output } => {
             hunter_fx::katsu(&effect_bin, &output, &gu_weapon)
@@ -436,8 +563,32 @@ fn main() -> Result<()> {
         Command::ReflectEffects { effect_bin, gu_weapon, output } => {
             hunter_fx::reflect(&effect_bin, &output, &gu_weapon)
         }
+        Command::AmmoSaveEffects { effect_bin, gu_weapon, output } => {
+            hunter_fx::ammo_save(&effect_bin, &output, &gu_weapon)
+        }
+        Command::GapEffects { effect_bin, gu_weapon, output } => {
+            hunter_fx::gap(&effect_bin, &output, &gu_weapon)
+        }
+        Command::VampireEffects { effect_bin, gu_weapon, output } => {
+            hunter_fx::vampire(&effect_bin, &output, &gu_weapon)
+        }
+        Command::MakunashiEffects { effect_bin, gu_weapon, output } => {
+            hunter_fx::makunashi(&effect_bin, &output, &gu_weapon)
+        }
+        Command::ShifukuEffects { effect_bin, gu_weapon, output } => {
+            hunter_fx::shifuku(&effect_bin, &output, &gu_weapon)
+        }
         Command::MoushinEffects { effect_bin, gu_weapon, output } => {
             hunter_fx::moushin(&effect_bin, &output, &gu_weapon)
+        }
+        Command::EvasionEffects { effect_bin, gu_weapon, output, sharpness } => {
+            if sharpness {
+                let dat = effect_bin.parent().context("missing dat directory")?;
+                hunter_fx::kouryu(&effect_bin, &output, &gu_weapon)?;
+                save(&output.join("kouryu.rgba"), hunter_hud::kouryu(dat)?)
+            } else {
+                hunter_fx::kougeki(&effect_bin, &output, &gu_weapon)
+            }
         }
         Command::ThunderEffects { effect_bin, gu_weapon, output } => {
             hunter_fx::thunder(&effect_bin, &output, &gu_weapon)
@@ -462,6 +613,30 @@ fn main() -> Result<()> {
             &output,
             hunter::motions(&dat, hunter::Weapon::GreatSword)?,
         ),
+        Command::Hammer { dat, gu_weapon, output } => {
+            fs::create_dir_all(&output)?;
+            let kind = hunter::Weapon::Hammer;
+            save(&output.join("motions.arc"), hunter::motions(&dat, kind)?)?;
+            save(&output.join("hammer.fhma"), hunter::actions(&dat, kind)?)?;
+            hunter::hammer_shapes(&dat, &output)?;
+            hunter_fx::hammer(&dat, &output.join("effects"), &gu_weapon)?;
+            let (assets, timeline) = sound::hammer(&dat)?;
+            save(&output.join("frontier_hm_sound.flse"), timeline)?;
+            save(&output.join("sound.arc"), mhgu_resource::arc::encode(&assets)?)
+        }
+        Command::LightBowgun { dat, gu_weapon, output } => {
+            fs::create_dir_all(&output)?;
+            let kind = hunter::Weapon::LightBowgun;
+            save(&output.join("motions.arc"), hunter::motions(&dat, kind)?)?;
+            save(&output.join("light_bowgun.flbg"), hunter::actions(&dat, kind)?)?;
+            save(&output.join("just.bin"), hunter::light_bowgun_just(&dat)?)?;
+            save(&output.join("gauge.bin"), hunter_hud::light_bowgun(&dat)?)?;
+            hunter::blade_shapes(&dat, &output, &[8], 1)?;
+            hunter_fx::light_bowgun(&dat, &output.join("effects"), &gu_weapon)?;
+            let (assets, timeline) = sound::light_bowgun(&dat)?;
+            save(&output.join("frontier_lbg_sound.flse"), timeline)?;
+            save(&output.join("sound.arc"), mhgu_resource::arc::encode(&assets)?)
+        }
         Command::Gunlance { dat, gu_weapon, output } => {
             fs::create_dir_all(&output)?;
             let kind = hunter::Weapon::Gunlance;
@@ -585,6 +760,8 @@ fn main() -> Result<()> {
             save(&output, mhgu_resource::arc::encode(&assets)?)
         }
         Command::EncourageHud { dat, output } => save(&output, hunter_hud::encourage(&dat)?),
+        Command::AmmoHud { dat, output } => save(&output, hunter_hud::ammo::convert(&dat)?),
+        Command::SkillHud { dat, output } => save(&output, hunter_hud::skill_hud(&dat)?),
         Command::HidenHud { dat, output } => save(&output, hunter_hud::hiden(&dat)?),
         Command::LongSwordHud { dat, output } => save(&output, hunter_hud::long_sword(&dat)?),
         Command::DualBladesHud { output } => save(&output, hunter_hud::dual_blades()?),
@@ -651,6 +828,8 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Command::FrontierRelics { archive, material_template, output } =>
+            save(&output, relics::build(&archive, &material_template)?),
         Command::WeaponModel {
             archive,
             member,

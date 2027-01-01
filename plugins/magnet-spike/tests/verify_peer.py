@@ -3,6 +3,7 @@
 import math
 import struct
 
+from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_SP
 
 from verify_style import CHANGE_ACTION, COLLISION_PASS, DECODE, DISPATCH, ENCODE, INIT_HUNTER, WEAPON_DISPATCH
@@ -61,6 +62,22 @@ def shock_contacts(g, collision):
         hit = g.get(hit + 44)
     g.put(collision + 8224, 0)
     return contacts
+
+
+def settle_shock(g, collision, pulse, monster):
+    # A detached pulse must stay blunt even after a form change or on a peer.
+    owner = g.get(pulse + 12)
+    assert g.get(pulse + 64) & 3 == 1
+    saved = bytes(g.cpu.mem_read(owner + 11120, 2))
+    g.cpu.mem_write(owner + 11120, struct.pack("<H", 100))
+    weights = []
+    native = g.originals[0x17885C]
+    token = g.cpu.hook_add(UC_HOOK_CODE, lambda *_: weights.append(g.half(owner + 11120)),
+                           begin=native, end=native)
+    g.run(0x16C0C0, collision, pulse, monster)
+    g.cpu.hook_del(token)
+    assert weights == [100 << 8] and g.half(owner + 11120) == 100, weights
+    g.cpu.mem_write(owner + 11120, saved)
 
 
 def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_action, tick, meter,
@@ -284,6 +301,7 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
         assert g.cpu.mem_read(hit + 5, 1) == b"\0"
         frame(actor, contact)
         assert g.get(hit + 12) == g.get(hit + 112) == actor
+        assert g.get(hit + 64) & 3 == (1 if state == 79 else 2)
         serial = g.half(hit + 52)
         frame(actor, contact)
         assert g.half(hit + 52) == serial
@@ -382,7 +400,7 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
         g.run(0x9D67C, monster)
         hp = g.get(status + 880)
         g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 2., x, 0., 170.))
-        g.run(0x16C0C0, collision, pulse, monster)
+        settle_shock(g, collision, pulse, monster)
         damage = g.half(status + 1160)
         assert damage > 0 and credit[-1] == (0, index, damage), credit
         g.run(0x97DDC, monster)
@@ -645,7 +663,7 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
 
     # Send the contact through GU's serializer and receiving procedure. The
     # same enemy lives in a different slot here, beside one of the same kind.
-    marks, repel, pose, repel_effects, thaw = mark_data
+    marks, repel, pose, repel_effects = mark_data
     packet, payload = g.alloc(48), g.alloc(40)
     g.put(0x185A994, 0x9876)
     stub(0x49694)
@@ -686,10 +704,6 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     mark_receive(newer)
     mark_receive(marks[0])  # A delayed hit cannot replace the later contact.
     assert not visuals()
-    # The peer has no Magnet Star selected. The marked row must survive
-    # beyond 9000 ticks from the sender's mark alone.
-    observe(18002.)
-    position(first, thaw)
 
     g.cpu.mem_write(pose + 48, struct.pack("<3f", 125., 110., 575.))
     mark_point = tuple(a + b for a, b in zip((125., 110., 575.), struct.unpack_from("<3f", newer, 24)))

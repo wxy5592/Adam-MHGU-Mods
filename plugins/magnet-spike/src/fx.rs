@@ -13,6 +13,29 @@ use mhgu_sdk::{
 };
 
 const ROUTES: &[u8] = include_bytes!("../target/assets/frontier_ms_routes.bin");
+// Optional model pack. The converter checks the PEL ranges for 3004:0/:1.
+static ZIN_BOLT: Bank = Bank::new(cr"effect\frontier_zin_bolt\particles", &[0, 0, 2, 0, 2, 0, 2, 0]);
+
+/// Called on a live quest hunter, never on a forge preview. The binding also
+/// identifies peers without consulting this console's equipment selection.
+#[inline(never)]
+pub(super) unsafe fn zin_charge(actor: u32, full: bool) {
+    if unsafe { hunter::uses_primary_model(actor, cr"weapon\adam\zin_ms\zin") }
+        && unsafe { hunter::in_displayed_area(actor) && action::weapon_drawn(actor) }
+        && let Some(parent) = unsafe { particle::weapon_parent(actor) }
+    {
+        unsafe {
+            ZIN_BOLT.emit(
+                usize::from(!full),
+                Anchor::Joint {
+                    parent,
+                    joint: 4,
+                    offset: None,
+                },
+            );
+        }
+    }
+}
 static BANK: Bank = Bank::new(c"effect\\frontier_ms\\particles", ROUTES);
 // The converter puts the whetstone routes immediately before movement dust.
 const SHARPEN_SPARKS: usize = ROUTES.len() / 4 - 3;
@@ -76,8 +99,11 @@ pub(super) fn bind(style: u32) -> bool {
     particle::on_release(style, released)
 }
 
-pub(super) unsafe fn preload() {
+pub(super) unsafe fn preload(actor: u32) {
     unsafe { BANK.preload() };
+    if actor != 0 && unsafe { hunter::uses_primary_model(actor, cr"weapon\adam\zin_ms\zin") } {
+        unsafe { ZIN_BOLT.preload() };
+    }
 }
 
 pub(super) unsafe fn shock(route: Route, point: [f32; 3], yaw: u16) {
@@ -211,6 +237,8 @@ pub(super) unsafe fn native(bank: u16, selector: u16, anchor: Anchor) {
 
 pub(super) unsafe extern "C" fn star(actor: u32, selector: u16) {
     let joint = match selector {
+        // A peer's Magnet Star can be seen without equipping w13 locally.
+        0 => return unsafe { BANK.preload() },
         40 | 41 => 2, // FZ node 10
         42 => 8,      // FZ node 14
         _ => return,
@@ -707,7 +735,7 @@ impl BoostEffects {
             let mut emit = |route, offset| {
                 let mut effect = Effect::new(route);
                 let position = particle::transform_offset(matrix, offset);
-                unsafe { effect.emit_pending(Anchor::RotatedWorld(position, angles)) };
+                unsafe { effect.emit_boost(actor, Anchor::RotatedWorld(position, angles)) };
                 self.pulses.push(BoostPulse { offset, effect });
             };
             if local && before < warmup && after >= warmup {
@@ -723,6 +751,8 @@ impl BoostEffects {
                 let last = (clock.next_spark + (passed - 1) as usize) % offsets.len();
                 clock.next_spark = (last + 1) % offsets.len();
                 emit(sparks, offsets[last]);
+                // Use the existing visible-form cadence, including remote playback.
+                unsafe { zin_charge(actor, false) };
             }
             if local && after.div_ceil(20) > start.div_ceil(20) {
                 emit(pulse, flash_offset);
@@ -787,10 +817,23 @@ impl Effect {
         unsafe { self.emit_pending(Anchor::World(position, 0)) };
     }
 
+    unsafe fn emit_boost(&mut self, actor: u32, anchor: Anchor) {
+        let slot = self.route.wrapping_sub(Route::BoostStart as usize);
+        if let Some(bank) = unsafe { crate::magnet_visual_provider::select(actor, &BANK, slot) } {
+            unsafe { self.emit_from(bank, slot, anchor) };
+        } else {
+            unsafe { self.emit_pending(anchor) };
+        }
+    }
+
     unsafe fn emit_pending(&mut self, anchor: Anchor) {
+        unsafe { self.emit_from(&BANK, self.route, anchor) };
+    }
+
+    unsafe fn emit_from(&mut self, bank: &Bank, route: usize, anchor: Anchor) {
         if self.pending != 0 {
             self.pending = unsafe {
-                BANK.emit_layers(self.route, anchor, self.pending, |_, unit| {
+                bank.emit_layers(route, anchor, self.pending, |_, unit| {
                     self.units.track(unit);
                 })
             };

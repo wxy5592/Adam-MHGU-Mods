@@ -126,7 +126,7 @@ def exercise(sdk, extreme):
         write(g, contact + 180, "B", 1)
         return 42
 
-    g.stub(g.trampolines[0x176AD0], accept)
+    g.stub(g.skill_resume, accept)
 
     def arm_blade(hand, serial, delay=0., actor=a, kind=1, power=10, start=0):
         c = actor + 12320 + hand * 184
@@ -142,7 +142,7 @@ def exercise(sdk, extreme):
 
     def hit(c, gain):
         before = stamina()
-        assert g.run(0x176AD0, g.collision, c, g.enemy, 0, 0, 0, 0, 0) == 42
+        assert g.run(g.skill_contact, g.collision, c, g.enemy, 0, 0, 0, 0, 0) == 42
         assert stamina() == before + gain, (before, gain, stamina())
 
     write(g, a + 13168, "B", 1)

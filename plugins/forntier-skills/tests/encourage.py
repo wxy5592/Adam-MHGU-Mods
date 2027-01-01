@@ -22,6 +22,7 @@ def prepare(g):
     g.put(g.get(a) + 520, callback)
     if "lion_emit" in g.symbols:
         g.drum = api_for(g, b"adam::DrumV1", b"DRM1")
+        g.icons = api_for(g, b"adam::SkillHudV1", b"SHD1")
     return a
 
 
@@ -66,6 +67,7 @@ def verify(g):
             if hasattr(g, "drum"):
                 index = g.get(g.drum)
                 assert (index == rank if rank < 2 else 2 <= index <= 82), (rank,index)
+                assert g.get(g.icons) == (index << 16) | (0, 6, 7, 7)[rank]
     select(g, "激励", LEVEL[1])
     for w in (0, 4, 5, 16, 17, 18):
         write(g, g.eq+1236, "B", w)
@@ -110,9 +112,10 @@ def verify_peers(g, peer):
     check(peer,3,False)
     if hasattr(peer, "drum"):
         assert peer.get(peer.drum) >= 2
+        assert peer.get(peer.icons) == (peer.get(peer.drum) << 16) | 7
         menu.mode(peer, "默认开", "强制全关")
         tick(peer)
-        assert peer.get(peer.drum) == 0
+        assert peer.get(peer.drum) == peer.get(peer.icons) == 0
         check(peer,3,False)
     transfer(peer,g,back)
     select(g, "激励", LEVEL[0])
@@ -130,6 +133,8 @@ def verify_peers(g, peer):
     for _ in range(3):
         peer.run(peer.skill_exports["forge_onUpdate"])
     check(peer,0,False)
+    if hasattr(peer, "drum"):
+        assert peer.get(peer.icons) == peer.get(peer.drum) == 0
     tick(peer)
     transfer(g,peer,send)
     check(peer,1,False)
@@ -168,7 +173,7 @@ def extras(sdk, fx):
             sp = vm.cpu.reg_read(arm.UC_ARM_REG_SP)
             bottom, color = unpack("<fI", vm.cpu.mem_read(sp, 8))
             left, top, right = (unpack("<f", v.to_bytes(4, "little"))[0] for v in (x, y, right))
-            assert 28 <= left < right <= 48 and 106 <= top < bottom <= 126 and color >> 24
+            assert 28 <= left < right <= 48 and 107 <= top < bottom <= 127 and color >> 24
             spans.append((left, top, right, bottom, color))
         return {"igGetIO_Nil": lambda *_: io, "igGetBackgroundDrawList_Nil": lambda *_: draw,
                 "ImDrawList_AddRectFilled": rect}

@@ -118,19 +118,20 @@ pub(in crate::skills) unsafe fn pack(actor: u32, packet: u32) {
         let header = (packet + 12) as *mut u16;
         let param = (packet + 16) as *mut u64;
         let msg = IN_FLIGHT.with(|f| *f).filter(|(o, _)| o.actor == actor);
+        let (previous, ranks) = super::split_tag(tag.read());
         let (magic, head, data) = if let Some((owner, f)) = msg {
             let seq = SERIAL.with(|n| {
                 *n = (*n + 1) & 63;
                 *n
             });
             (f.tag, (owner.area as u16) << 8 | seq << 2 | f.kind, f.data)
-        } else if matches!(tag.read(), LEGACY | TAG) {
+        } else if matches!(previous, LEGACY | TAG) {
             // GU reuses the stack. Don't repeat a previous event.
             (0, 0, 0)
         } else {
             return;
         };
-        tag.write(magic);
+        tag.write(super::join_tag(magic, ranks));
         header.write(head);
         param.write_unaligned(
             (param.read_unaligned() & !((MASK as u64) << 11)) | ((data as u64) << 11),
@@ -223,7 +224,7 @@ unsafe fn update_group(slot: usize, actor: u32, data: u32) {
 
 pub(in crate::skills) unsafe fn receive(slot: usize, packet: u32) {
     unsafe {
-        let tag = *((packet + 10) as *const u16);
+        let (tag, _) = super::split_tag(*((packet + 10) as *const u16));
         if !matches!(tag, TAG | LEGACY) {
             return;
         }

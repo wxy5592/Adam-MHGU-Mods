@@ -183,10 +183,10 @@ print("PASS unmodified retail Dash Juice")
 
 g = setup({SAVE: g.files[SAVE]})
 load(g, bytes(9200))
-assert g.run(0x199048, g.box, ID) == 0 and stream(g) == bytes(9200)
+assert g.run(0x199048, g.box, ID) == 10000 and stream(g) == bytes(9200)
 save(g)
 g = setup({SAVE: g.files[SAVE]})
 scan(g)
 load(g, bytes(9200))
 assert g.run(0x199048, g.box, ID) == 10000 and g.run(0x199048, g.box, 24358) == 1
-print("PASS IV01 absent definitions and restored inventories")
+print("PASS SDK JSON absent definitions and restored inventories")

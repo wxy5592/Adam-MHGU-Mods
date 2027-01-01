@@ -390,6 +390,32 @@ def main(path, dat):
     assert get(GUARD + 12, "B") == (0,)
     print("Jewel 89: 14 x 4 styles, stamina, 4/4 ticks, E529 and objects 103/104 +24 passed")
 
+    # Run the action dispatcher, effect constructor, and first update.
+    # 2:11 and 2:60 both play the normal guard. Only 2:60 requests
+    # effect 17. Stop as soon as the effect's sound dispatch returns.
+    fx = 0x108000
+    for address in (0x817E8CEE, 0x8183E574, 0x8182B488, 0x81F85E88,
+                    0x818FE0BE, 0x81F96734, 0x8183EF12, 0x8182DFB6, 0x81936A7E):
+        stub(address, lambda *_: 0)
+    stub(0x8183B4F2, lambda *_: 1)
+    stub(0x81F818E2, lambda *_: fx)
+    stub(0x818DCFA2, lambda _, cue, *_rest: sounds.append(cue))
+    for action in (11, 60):
+        sounds.clear()
+        put(HUNTER + 5, "B", 0)
+        put(HUNTER + 20, "BB", action, 2)
+        run(0x8180A55C, end=0x8180A7EE)
+        assert sounds == [103], sounds
+        assert get(fx + 3, "B") == ((17 if action == 60 else 0),)
+    assert get(fx + 36)[0] & ~1 == 0x81FA0FCC
+    put(fx + 24, "I", fx + 256)
+    vm.reg_write(arm.UC_ARM_REG_R0, fx)
+    vm.reg_write(arm.UC_ARM_REG_SP, STOP - 16)
+    vm.emu_start(0x81FA0FCD, 0x81FA0C4E, count=500)
+    assert vm.reg_read(arm.UC_ARM_REG_PC) == 0x81FA0C4E
+    assert sounds == [103, 117], sounds
+    print("Vita guard 2:11 vs 2:60, effect 17 -> common01 request 117 passed")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

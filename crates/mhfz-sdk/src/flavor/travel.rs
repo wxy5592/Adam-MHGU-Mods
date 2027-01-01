@@ -17,11 +17,9 @@ pub enum Motion {
 /// Pass a live local quest hunter and its actual weapon on the game thread.
 pub unsafe fn motion(actor: u32, weapon: u8) -> Option<Motion> {
     let (group, slot) = unsafe { action::current(actor) };
-    // GU 2E5810 uses clip 5004 for all three drawn SnS walk slots.
-    if group == 2
-        && (matches!(slot, 0 | 30) || weapon == 1 && slot == 16)
-        && unsafe { action::weapon_drawn(actor) }
-    {
+    // GU 2E5810 routes all three slots through the same weapon switch.
+    // Slot 16, like 0 and 30, requests 5004 or a carrier-specific walk.
+    if group == 2 && matches!(slot, 0 | 16 | 30) && unsafe { action::weapon_drawn(actor) } {
         Some(Motion::Walk)
     } else if weapon == 2
         && group == 16

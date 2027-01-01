@@ -137,7 +137,7 @@ def attacks(sdk):
     g.put(hdp + 104, base + 16)
     g.stub(g.trampolines[0x2B76CC], lambda *_: 17)
     calls = []
-    g.stub(g.trampolines[0x176AD0], lambda _, ptr, *_args: calls.append(g.half(ptr+56)) or 42)
+    g.stub(g.skill_resume, lambda _, ptr, *_args: calls.append(g.half(ptr+56)) or 42)
     g.put(c + 12, a)
     g.put(c + 48, 0x20)
     write(g, c + 109, "B", 1)
@@ -151,7 +151,7 @@ def attacks(sdk):
         return power
 
     def strike(power, add):
-        assert g.run(0x176AD0, g.collision, c, g.enemy, 0, 0, 0, 0, 0) == 42
+        assert g.run(g.skill_contact, g.collision, c, g.enemy, 0, 0, 0, 0, 0) == 42
         assert calls == [power + add] and g.half(c + 56) == power, (calls, power, add)
         calls.clear()
 
@@ -213,7 +213,7 @@ def attacks(sdk):
     assert bytes(g.cpu.mem_read(base, len(data))) == data
     menu.set_charge(g, False)
     menu.set_kenshin(g)
-    g.cpu.hook_del(g.traps.pop(g.trampolines[0x176AD0]))
+    g.cpu.hook_del(g.traps.pop(g.skill_resume))
 
     def accepted(_, ptr, target, *_args):
         calls.append(g.half(ptr + 56))
@@ -221,11 +221,11 @@ def attacks(sdk):
         write(g, ptr + 180, "B", 1)
         return 42
 
-    g.stub(g.trampolines[0x176AD0], accepted)
+    g.stub(g.skill_resume, accepted)
     for v, expected in [(3, [50, 10]), (4, [60, 12])]:
         assert change(3, v)
         construct(6, 8)
-        assert g.run(0x176AD0, g.collision, c, g.enemy, 0, 0, 0, 0, 0) == 42
+        assert g.run(g.skill_contact, g.collision, c, g.enemy, 0, 0, 0, 0, 0) == 42
         assert calls == expected and g.half(c + 56) == 50, (v, calls)
         calls.clear()
     print("Four finishers, serial isolation, charge stacking, source restoration and peer FX passed")

@@ -50,6 +50,20 @@ pub(super) fn available() -> bool {
 
 pub(super) fn ready() {
     ACTIVE.store(true, Relaxed);
+    static HAMMER: flavor::hammer::Azure = flavor::hammer::Azure(hammer_reach);
+    if !unsafe { HAMMER.publish() } {
+        forge::log::prelude::warn!("07: duplicate HammerAzureV1");
+    }
+}
+
+extern "C" fn hammer_reach(actor: u32) -> u32 {
+    unsafe {
+        if actor != 0 && hunter::equipped_weapon(actor) == Some(2) {
+            azure_level(actor)
+        } else {
+            0
+        }
+    }
 }
 
 // The setting index also selects the corresponding pair of PEL routes.
@@ -269,6 +283,20 @@ unsafe extern "C" fn pair_azure(hit: u32) -> u32 {
 
 // One active adjustment per equipment snapshot, including a nested GU contact.
 static ADJUSTED: Shared<[u32; 4]> = Shared::new([0; 4]);
+
+// A nested paired projection temporarily reinstates the unmodified weapon.
+// Its own contact may or may not qualify for the cost.
+pub(super) fn suspend_cost(eq: u32) -> Option<usize> {
+    ADJUSTED.with(|slots| {
+        let index = slots.iter().position(|&p| p == eq)?;
+        slots[index] = 0;
+        Some(index)
+    })
+}
+
+pub(super) fn resume_cost(eq: u32, index: usize) {
+    ADJUSTED.with(|slots| slots[index] = eq);
+}
 
 // Paired simultaneous contacts reconstruct both numerators separately.
 pub(super) fn paired_raw(eq: u32, raw: i32) -> f32 {

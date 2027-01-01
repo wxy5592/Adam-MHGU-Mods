@@ -10,7 +10,7 @@ from unicorn import arm_const as arm
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT.parents[1] / "tools")]
-from verify_menu import start, BASE, PLUGIN, SITES
+from verify_menu import start, BASE, PLUGIN, active_sites
 from verify_skills import symbols
 from verify_style import hunters, select_character, quest_entries
 from verify_assets import Machine, MEM
@@ -150,7 +150,7 @@ def replay(args, reverse=False):
     g.put(peer + 12, 1)
     g.put(g.get(0x1885B58) + 32, peer)
     sym = dict(symbols(ROOT / "target/armv7a-none-eabi/release/libpaired_weapons.so", BASE))
-    assert {0x470E70, 0x178684, 0x4A30DC, 0x4A3164} <= SITES <= set(g.hooks)
+    assert {0x470E70, 0x178684, 0x4A30DC, 0x4A3164} <= active_sites(g) <= set(g.hooks)
 
     def write(a, f, *values):
         g.cpu.mem_write(a, struct.pack("<" + f, *values))

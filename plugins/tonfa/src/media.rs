@@ -4,16 +4,24 @@ use core::{
     sync::atomic::{AtomicU32, Ordering},
 };
 use mhfz_sdk::{effects::MotionClock, sound::play_events};
+use mhgu_sdk::combat::hit::HitPolicy;
 use mhgu_sdk::{
-    equipment_effect::{
-        EffectTemplate, EquipmentEffectRegistry, EquipmentTarget, InstanceHandle, ParamField,
-        ParamType, ParamView, TemplateId,
+    combat::{
+        collision::CachedHitShape,
+        hitstop::{self, Mode, Response},
+        melee::{DamageKind, MonsterReaction, Strike, StrikePower},
     },
+    equipment::{
+        EquipmentManager, EquipmentTarget, InstanceHandle, ParamField, ParamType, ParamView, TemplateId,
+    },
+    equipment::effects::EffectTemplate,
+    hunter::{ContactSound, Hunter},
+    motion::MotionFrame,
+    sound::Bank,
     sync::Shared,
     weapon::style::{
         RegisterError,
-        action::MotionFrame,
-        sound::{Bank, ContactSound, contact},
+        sound::contact,
     },
 };
 
@@ -81,7 +89,7 @@ static SOUND_TEMPLATE: EffectTemplate = {
 };
 
 pub(super) fn register_effect_template() -> Result<(), RegisterError> {
-    let fx = EquipmentEffectRegistry::current().ok_or(RegisterError::Invalid)?;
+    let fx = EquipmentManager::current().ok_or(RegisterError::Invalid)?.effects();
     let tid = fx
         .register_template(&SOUND_TEMPLATE)
         .map_err(|_| RegisterError::Invalid)?;
@@ -91,7 +99,7 @@ pub(super) fn register_effect_template() -> Result<(), RegisterError> {
 
 fn override_bank(actor: u32, slot: u8) -> Option<&'static Bank> {
     let tid = TemplateId::new(SOUND_TEMPLATE_ID.load(Ordering::Acquire))?;
-    let fx = EquipmentEffectRegistry::current()?;
+    let fx = EquipmentManager::current()?.effects();
     let handle = unsafe { fx.resolve_for_actor(actor, tid)? };
     OVERRIDES.with(|list| {
         list.get(handle.checked_sub(1)?)
@@ -147,12 +155,6 @@ pub(super) unsafe fn sample(
     };
 }
 
-use mhgu_sdk::{
-    combat::collision::CachedHitShape,
-    weapon::style::action::hitstop::{self, Mode, Response},
-    weapon::style::action::melee::{DamageKind, MonsterReaction, Strike, StrikePower},
-};
-
 static SHAPES: [CachedHitShape; 11] = [
     CachedHitShape::new(cr"player\hit\frontier_tf\melee_1"),
     CachedHitShape::new(cr"player\hit\frontier_tf\melee_2"),
@@ -167,7 +169,8 @@ static SHAPES: [CachedHitShape; 11] = [
     CachedHitShape::new(cr"player\hit\frontier_tf\melee_11"),
 ];
 
-pub unsafe fn strike(
+#[inline(never)]
+pub unsafe extern "C" fn strike(
     actor: u32,
     id: u16,
     late: f32,
@@ -207,7 +210,7 @@ pub unsafe fn strike(
         row[29]
     };
     if let Some(shape) = unsafe { SHAPES[usize::from(selector - 1)].load() } {
-        Strike {
+        let strike = Strike {
             delay: (delay - late).max(0.),
             duration,
             power: StrikePower {
@@ -228,18 +231,13 @@ pub unsafe fn strike(
             hitstop: hitstop::profiled_frames(mhfz_sdk::combat::attacker_hitstop_frames(ticks)),
             deflectable: true,
             reaction: MonsterReaction::Native,
+        };
+        let mut tag = (u16::from(tier) << 8) | id;
+        if peer_pierce_day && crate::dragon::detonator(id) {
+            tag |= crate::dragon::DAY_TAG;
         }
-        .submit_group(
-            actor,
-            &shape,
-            form,
-            (u16::from(tier) << 8) | id
-                | if peer_pierce_day && crate::dragon::detonator(id) {
-                    crate::dragon::DAY_TAG
-                } else {
-                    0
-                },
-        );
+        // Frontier family 100 rolls status alongside element for each strike.
+        HitPolicy::DEFAULT.group(form, tag).strike(actor, &strike, &shape);
     }
 }
 
@@ -253,6 +251,11 @@ pub extern "C" fn contact_stop(base: f32, ratio: f32) -> Response {
         (Mode::Preserve, 0.)
     };
     Response { mode, frames }
+}
+
+// 81F9F864 plays common01 at the contact when family 16:6 initializes.
+pub unsafe fn guard_impact(actor: u32, point: [f32; 3]) -> bool {
+    unsafe { Hunter::from_raw(actor) }.is_some_and(|h| BANKS[1].try_play_hunter_at(h, 99, point))
 }
 
 // 81F76944 coalesces type-7 requests with the same cue before playback.

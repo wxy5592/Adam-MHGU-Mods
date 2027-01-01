@@ -1,5 +1,6 @@
 use crate::{program, sound};
 use mhfz_sdk::action::Cursor;
+use mhgu_sdk::combat::hit::HitPolicy;
 use mhgu_sdk::{
     combat::collision::{CachedHitShape, HitShape},
     weapon::style::action::{
@@ -94,7 +95,7 @@ unsafe fn strike(actor: u32, state: u8, id: u16, bonus: u8) {
         if matches!(strike.damage,DamageKind::Slash) && matches!(selector,1|3){
             CUT_SHAPES[usize::from(selector==3)].store(shape.as_raw(),Relaxed);
         }
-        strike.submit(actor, &shape);
+        HitPolicy::DEFAULT.strike(actor, &strike, &shape);
     }
 }
 
@@ -191,7 +192,7 @@ unsafe fn bind_finisher(actor: u32, bonus: u8, late: f32) -> bool {
         CUT_SHAPES[2].store(shape.as_raw(),Relaxed);
     }
     strike.reaction = MonsterReaction::Topple;
-    strike.submit_targeted(actor, &shape)
+    HitPolicy::DEFAULT.targeted().strike(actor, &strike, &shape)
 }
 
 unsafe fn build_strike(

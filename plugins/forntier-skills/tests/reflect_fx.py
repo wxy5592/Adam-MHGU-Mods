@@ -59,7 +59,7 @@ def verify(g):
     emit, impact = (g.symbols[name] for name in ("reflect_emit", "reflect_impact"))
 
     def load(_, kind, path, flags):
-        assert (kind, g.string(path), flags) == (0x1889FDC, PATH, 1)
+        assert (kind, g.string(path), flags) == (0x1889FDC, PATH, 2)
         requests.append(path)
         return pel
 

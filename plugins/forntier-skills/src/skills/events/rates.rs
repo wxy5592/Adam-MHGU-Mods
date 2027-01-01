@@ -12,6 +12,37 @@ impl Rate {
 
 // A fraction of this step, independent of animation playback and hitstop.
 pub(super) unsafe extern "C" fn drawn_travel(actor: u32) -> f32 {
+    unsafe {
+        if custom_charge(actor) {
+            return 0.;
+        }
+        bonus(actor)
+    }
+}
+
+pub(in crate::skills) unsafe fn custom_charge(actor: u32) -> bool {
+    use mhgu_sdk::weapon::style::action;
+    if actor == 0 {
+        return false;
+    }
+    let (group, slot) = unsafe { action::current(actor) };
+    action::custom_id(group, slot).is_some_and(|id| {
+        matches!(id, 4 | 49) && mhfz_sdk::flavor::hammer::Snapshot::read(actor, id) & 512 != 0
+    })
+}
+
+// States 4 and 49 have explicit displacement outside 281F00. Ask the same
+// subscribers once without counting a second step at the native hook.
+pub(super) extern "C" fn hammer_walk(actor: u32) -> f32 {
+    unsafe {
+        if !custom_charge(actor) {
+            return 0.;
+        }
+        bonus(actor)
+    }
+}
+
+unsafe fn bonus(actor: u32) -> f32 {
     use mhgu_sdk::weapon::style::{action, hunter};
     unsafe {
         if actor == 0 || hunter::local() != Some(actor) || !action::weapon_drawn(actor)

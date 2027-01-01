@@ -65,10 +65,65 @@ unsafe fn create(parent: u32) -> u32 {
     }
 }
 
-// Reserve the right edge of the level row for the hand label.
-unsafe fn element_position(panel: u32, paired: bool) {
-    let offset = [if paired { -48.0f32 } else { 0.0 }, 0.0];
+// menu_equipDetail group 2. 545CE8 exposes PosX/PosY and 545D60 sets
+// absolute positions. Keep the label and value anchors on the same columns.
+// The current layout itself owns the state (two comparison panels may coexist).
+const ATTRIBUTE_DROP: f32 = 32.0; // y=26 -> y=58, below the level / phial line
+
+unsafe fn has_rows(layout: u32) -> Option<bool> {
     unsafe {
+        if layout == 0 { return None; }
+        let count = read::<u32>(layout, 664);
+        let (groups, index) = if count > 2 {
+            (read::<u32>(layout, 248), 2)
+        } else {
+            (read::<u32>(layout, 660), 2 - count)
+        };
+        if groups == 0 { return None; }
+        let group = read::<u32>(groups, index * 4);
+        if group == 0 || read::<u32>(group, 216) == 0 { return None; }
+        let pos = gu!(0x545ce8, layout, 2, 41);
+        if pos <= 128 { return None; }
+        match read::<f32>(pos, 4) {
+            0.0 => Some(false),
+            ATTRIBUTE_DROP => Some(true),
+            _ => None,
+        }
+    }
+}
+
+pub(super) unsafe fn attribute_rows(panel: u32, dual: bool) {
+    unsafe {
+        let layout = read::<u32>(panel, 36);
+        if has_rows(layout) != Some(!dual) { return; }
+        let sign = if dual { 1.0 } else { -1.0 };
+        // Move only when switching layouts. The sharpness marker's x may
+        // change with handicraft; GU owns it even while the rows are shifted.
+        for (first, last, dx, dy) in [
+            (5, 6, 0.0, 28.0),      // second attribute shares y=86 with slots
+            (8, 20, 0.0, 28.0),     // sharpness, bars and bonus -> y=114
+            (21, 24, 0.0, -28.0),   // slots -> y=86
+            (25, 29, -178.0, 28.0), // affinity left of defense at y=142
+            (50, 50, 160.0, -112.0), // shelling Lv left of the type at y=30
+        ] {
+            for part in first..=last {
+                let pos = gu!(0x545ce8, layout, 2, part);
+                if pos <= 128 { continue; }
+                let [x, y] = read::<[f32; 2]>(pos, 0);
+                let to = [x + dx * sign, y + dy * sign];
+                gu!(0x545d60, layout, 2, part, to.as_ptr() as u32);
+            }
+        }
+        let to = [0.0f32, if dual { ATTRIBUTE_DROP } else { 0.0 }];
+        gu!(0x545d60, layout, 2, 41, to.as_ptr() as u32);
+    }
+}
+
+// A separated attribute row already leaves the level row free for the hand.
+unsafe fn element_position(panel: u32, paired: bool) {
+    unsafe {
+        if has_rows(read::<u32>(panel, 36)) == Some(true) { return; }
+        let offset = [if paired { -48.0f32 } else { 0.0 }, 0.0];
         gu!(
             0x545d60,
             read::<u32>(panel, 36),
@@ -133,6 +188,7 @@ unsafe fn render(parent: u32, child: u32, p: Pair) -> bool {
             // GU's description hides the level number. Restore it on return.
             gu!(0x56e530, child, 17, 7, 1);
             melee_page(parent, child, row, p.other);
+            super::compound::fallback(child, row, 0);
             hand_label(parent, p.main_hand == LEFT);
             hand_label(child, p.main_hand == RIGHT);
             // GU decoration atlas 7, frame 0 is the locked dash, even if the
@@ -230,7 +286,80 @@ unsafe fn gunlance(panel: u32, record: u32, other: u32) {
     }
 }
 
+#[repr(C)]
+struct ElementDetailV1 {
+    light: extern "C" fn(class: u16, id: u16, level: u16) -> u16,
+}
+
+// 57F5AC stores the selected page type in +248. Page 1 uses the same
+// 57F9BC layout across menu modes, regardless of the number of tabs.
+unsafe fn light(panel: u32, record: u32) {
+    unsafe {
+        if panel == 0 || record == 0 || read::<u32>(panel, 36) == 0
+            || read::<u32>(panel, 248) != 1
+        {
+            return;
+        }
+        let flags = read::<u16>(record, 4);
+        if flags & 31 != 8 {
+            return;
+        }
+        let Some(api) = mhgu_sdk::service::find_on_game_thread::<ElementDetailV1>(
+            c"adam::ElementDetailV1",
+            u32::from_le_bytes(*b"EDT1"),
+        ) else {
+            return;
+        };
+        let base = (api.light)(1, read::<u16>(record, 6), ((flags >> 5) & 31) + 1);
+        if base == 0 || gu!(0xdb984, record, 0) != 7 || gu!(0xdb984, record, 1) != 0 {
+            return;
+        }
+        additional(panel, c"光".as_ptr() as u32, base, 0);
+    }
+}
+
+pub(super) unsafe fn additional(panel: u32, name: u32, base: u16, tint: u32) -> bool {
+    unsafe {
+        // 586574 has already drawn the single status in 5/6, including
+        // skill and comparison colors. Reuse GU's vacant dual-element
+        // widgets. GU itself resets both sets of widgets on the next draw.
+        let text = forge::mem::text_addr();
+        let label = gu!(0x55bc4c, read::<u32>(text, 0x1899220), 1, 55);
+        if label == 0 {
+            return false;
+        }
+        let aggregate = read::<u32>(panel, 184);
+        let boosted = read::<u32>(panel, 80) & 0x8000 != 0 && aggregate != 0
+            && gu!(0xe1bb0, aggregate + 4, 19) != 0;
+        let palette = read::<u32>(text, 0x1899458);
+        let title = gu!(0x560e90, palette, if boosted { 6 } else { 5 });
+        let normal = gu!(0x560e90, palette, 0);
+        gu!(0x56e530, panel, 2, 38, 0);
+        gu!(0x56e530, panel, 2, 41, 1);
+        gu!(0x56ea08, panel, 2, 42, label);
+        gu!(0x56e6fc, panel, 2, 42, title);
+        gu!(0x56e530, panel, 2, 43, 1);
+        gu!(0x56e6fc, panel, 2, 43, normal);
+        gu!(0x56e808, panel, 2, 43, name);
+        gu!(0x56e530, panel, 2, 44, 1);
+        gu!(0x56e6fc, panel, 2, 44, gu!(0x560e90, palette, tint));
+        gu!(0x56fde0, panel, 2, 44, u32::from(base), 0, 0);
+        true
+    }
+}
+
 pub unsafe fn draw(panel: u32, record: u32, other: u32, next: DrawPage) -> u32 {
+    unsafe {
+        let out = draw_local(panel, record, other, next);
+        // Keep the original provider compatible without drawing the light row twice.
+        if !super::compound::fallback(panel, record, other) {
+            light(panel, record);
+        }
+        out
+    }
+}
+
+unsafe fn draw_local(panel: u32, record: u32, other: u32, next: DrawPage) -> u32 {
     unsafe {
         if panel == 0 || read::<u32>(panel, 84) != 9 || read::<u32>(panel, 36) == 0 {
             return next(panel, record, other);

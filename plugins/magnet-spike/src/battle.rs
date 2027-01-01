@@ -14,13 +14,16 @@ use mhfz_sdk::{
     effects::MotionClock,
     sprint::{self, STICK_DEADZONE},
 };
+use mhgu_sdk::combat::hit::take_deflection;
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::collision::attack::AttackScene,
     geometry::Bearing,
-    sync::Shared,
+    hunter,
+    hunter::party::HunterStates,
+    motion::MotionFrame,
     weapon::style::{
-        Input, PASS, action, guard, hunter,
+        Input, PASS, action, guard,
         input::{self, Pad, PadButton},
         movement,
     },
@@ -888,9 +891,7 @@ impl Battle {
                 return true;
             }
         }
-        if unsafe { action::melee::take_deflection(actor) }
-            && unsafe { self.branch(actor, self.mode.recoil()) }
-        {
+        if unsafe { take_deflection(actor) } && unsafe { self.branch(actor, self.mode.recoil()) } {
             unsafe { action::melee::clear_hitstop(actor) };
             return true;
         }
@@ -1083,25 +1084,10 @@ impl Battle {
     }
 }
 
-static LOCAL: Shared<Battle> = Shared::new(Battle {
-    roll_pending: 0,
-    sprint: sprint::Sprint::EMPTY,
-    timers: StateTimers::new(),
-    mode: program::Mode::Slash,
-    cursor: None,
-    flight: None,
-    forward: AxisMotion::new(),
-    audio: MotionClock::new(),
-    particles: MotionClock::new(),
-    native: crate::native_media::Playback::NEW,
-    motion_accent: false,
-    guard_hits: 0,
-    evade: Evade::Inactive,
-    bind_engaged: false,
-});
+static BATTLES: HunterStates<Battle> = HunterStates::new(Battle::default);
 
 pub(super) fn press_time(actor: u32, id: u8) -> Option<mhfz_sdk::action::Time> {
-    LOCAL.with(|state| {
+    BATTLES.with(actor, |state| {
         let mut time = state.cursor.as_ref().filter(|c| c.state == id)?.time;
         if motion::local_pose(actor).is_some_and(|pose| pose.coast == Some(id)) {
             // advance() keeps the launch clock while displaying the separate coast loop.
@@ -1116,7 +1102,7 @@ pub(super) fn press_time(actor: u32, id: u8) -> Option<mhfz_sdk::action::Time> {
 
 pub extern "C" fn evade_contact(scene: &AttackScene<'_>) {
     let actor = scene.owner();
-    let confirmed = LOCAL.with(|battle| {
+    let confirmed = BATTLES.with(actor, |battle| {
         let Evade::Open(frames) = &mut battle.evade else {
             return false;
         };
@@ -1188,13 +1174,13 @@ pub unsafe extern "C" fn guard_policy(
 }
 
 pub(super) unsafe fn launch_sound(actor: u32, offset: [f32; 3]) {
-    LOCAL.with(|battle| unsafe {
+    BATTLES.with(actor, |battle| unsafe {
         sound::motion_accent(actor, &mut battle.motion_accent, 8, offset)
     });
 }
 
 unsafe extern "C" fn record_guard(actor: u32) {
-    let (first, stop) = LOCAL.with(|battle| {
+    let (first, stop) = BATTLES.with(actor, |battle| {
         battle.guard_hits = battle.guard_hits.saturating_add(1).min(3);
         (battle.guard_hits == 1, battle.timers.guard_stop)
     });
@@ -1205,7 +1191,9 @@ unsafe extern "C" fn record_guard(actor: u32) {
     }
     match action::custom_id(group, slot) {
         Some(14) if first => unsafe {
-            LOCAL.with(|battle| sound::slash_counter(actor, &mut battle.motion_accent));
+            BATTLES.with(actor, |battle| {
+                sound::slash_counter(actor, &mut battle.motion_accent)
+            });
             fx::guard(actor, program::Mode::Slash);
         },
         Some(112) => unsafe { fx::guard(actor, program::Mode::Impact) },
@@ -1214,8 +1202,8 @@ unsafe extern "C" fn record_guard(actor: u32) {
 }
 
 pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
-    LOCAL
-        .try_with(|battle| {
+    BATTLES
+        .try_with(actor, |battle| {
             let handled = unsafe { battle.tick(actor, input) };
             let (group, slot) = unsafe { action::current(actor) };
             if matches!(
@@ -1230,7 +1218,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
 }
 
 pub(super) unsafe extern "C" fn suspend(actor: u32) {
-    LOCAL.try_with(|battle| {
+    BATTLES.try_with(actor, |battle| {
         *battle = Battle {
             mode: battle.mode,
             ..Battle::default()
@@ -1238,17 +1226,17 @@ pub(super) unsafe extern "C" fn suspend(actor: u32) {
     });
     crate::controls::reset(actor);
     crate::shock::reset(actor);
-    crate::bind::reset_camera();
-    magnet::suspend();
+    crate::bind::reset_camera(actor);
+    magnet::suspend(actor);
 }
 
 pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
     crate::controls::reset(actor);
-    LOCAL.try_with(|battle| *battle = Battle::default());
-    magnet::reset();
+    BATTLES.remove(actor);
+    magnet::remove(actor);
     crate::shock::reset(actor);
-    crate::bind::reset_camera();
-    motion::set_mode(0, program::Mode::Slash);
+    crate::bind::reset_camera(actor);
+    motion::remove(actor);
 }
 
 mhfz_sdk::boosted_guard!(guard_policy, 18204, Some(record_guard));

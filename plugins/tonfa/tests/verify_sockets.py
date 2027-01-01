@@ -1,7 +1,6 @@
 """Compare both packaged sockets to FZ's grip selector and weapon-11 mount table."""
 
 import math
-import os
 from pathlib import Path
 import struct
 import sys
@@ -133,7 +132,7 @@ def verify_loops(g, fz, actor):
 
 
 def verify():
-    fz = Machine(Path(os.environ.get("MHFZ_ELF", REPO / "mhfz/eboot.bin.elf")), True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter = MEM + 0x1000
     fz.c.mem_write(hunter, b"\1")
     fz.c.mem_write(hunter + 3, b"\x0b")
@@ -157,12 +156,7 @@ def verify():
                 scale,
             )
         )
-    import verify_style
-    if "MHGU_SDK" in os.environ:
-        sys.path.append(str(REPO / "plugins/paired-weapons/tests"))
-        from azure_sdk import use_sdk
-        use_sdk(verify_style, Path(os.environ["MHGU_SDK"]))
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
     selected = {}
     for name, magic in [(b"WeaponPartMotion", b"WPMT"), (b"WeaponOffhand", b"WOFF")]:
         addr = g.get(api_for(g, b"mhgu::" + name, magic))

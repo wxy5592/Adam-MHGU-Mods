@@ -56,8 +56,9 @@ def verify(path, bank):
         v_values.append(source[1])
         errors.append(abs(struct.unpack_from("<e", model, at+18)[0] - source[1]))
         rgba = struct.unpack_from("<4f", colors, 12+16*i)
-        # In GU neutral white is 127, with an independent full-range alpha.
-        encoded = bytes(int(c*k/255 + .5) for c, k in zip(rgba, (127, 127, 127, 255)))
+        # Undo the particle shader's x / (1.001 - x) only on RGB.
+        encoded = bytes([int(255 * 1.001 * c / (255 + c) + .5) for c in rgba[:3]]
+                        + [int(rgba[3] + .5)])
         assert model[at+20:at+24] == encoded, (idx, i, "rgba")
         normal = vec(normals, 12+12*i)
         packed = word(model, at+12)

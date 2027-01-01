@@ -5,7 +5,7 @@ use mhgu_sdk::weapon::style::{
     particle::{self, Anchor, Bank},
     remote::Roster,
 };
-static BANK: Bank = Bank::new(
+pub(in crate::skills) static BANK: Bank = Bank::new_async(
     cr"effect\frontier_thunder\particles",
     include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),

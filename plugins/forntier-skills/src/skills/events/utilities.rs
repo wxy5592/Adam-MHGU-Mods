@@ -14,6 +14,7 @@ const STARTUP: &core::ffi::CStr = c"mhgu::DamageNumbersStartupV1";
 const START_MAGIC: u32 = u32::from_le_bytes(*b"DNS1");
 const KAIKI: [u32; 2] = [NS, 522];
 const SWORD: [u32; 2] = [NS, 525];
+const KOURYU: [u32; 2] = [NS, 480];
 const REFLECT: [u32; 2] = [NS, 518];
 
 #[repr(C)]
@@ -62,6 +63,7 @@ extern "C" fn register() {
         (KAIKI, COLOR | HIDE_CRIT, [64, 159, 255], c"怪奇追伤"),
         (SWORD, 0, [0; 3], c"剑神 第二击"),
         (REFLECT, HIDE_CRIT, [0; 3], c"反射"),
+        (KOURYU, HIDE_CRIT, [0; 3], c"巧流"),
     ] {
         ok &= unsafe {
             (api.register_style)(&Style {
@@ -103,7 +105,7 @@ pub(super) struct Damage {
     pub part: u8,
     hunter_slot: u8,
     local: bool,
-    hitzone: u8,
+    pub(super) hitzone: u8,
     pub elemental_crit: bool,
     pub status_crit: bool,
     source: [u32; 2],
@@ -124,7 +126,7 @@ fn service() -> Option<&'static Service> {
     unsafe { service::find_on_game_thread(c"mhgu::HunterDamageV2", u32::from_le_bytes(*b"HDM2")) }
 }
 
-unsafe fn zones(target: u32, zone: u8) -> Option<[u8; 3]> {
+pub(super) unsafe fn zones(target: u32, zone: u8) -> Option<[u8; 3]> {
     unsafe {
         let lookup: unsafe extern "C" fn(u32, u32) -> u32 =
             core::mem::transmute(forge::mem::text_addr() + 0xbab60);
@@ -249,7 +251,8 @@ impl ContactNumbers {
     }
 }
 
-pub(in crate::skills) unsafe fn reflect(
+pub(in crate::skills) unsafe fn counter(
+    kouryu: bool,
     actor: u32,
     target: u32,
     part: u8,
@@ -257,13 +260,14 @@ pub(in crate::skills) unsafe fn reflect(
     position: [f32; 3],
     amount: i32,
 ) {
-    if amount <= 0 || !crate::menu::separate_numbers(518) || service().is_none() {
+    let source = if kouryu { KOURYU } else { REFLECT };
+    if amount <= 0 || !crate::menu::separate_numbers(source[1] as u16) || service().is_none() {
         return;
     }
     unsafe {
         let impact = zones(target, zone).map_or(0, |row| row[1]);
         let mut event = Damage::local(actor, target, part, position, impact);
-        event.source = REFLECT;
+        event.source = source;
         event.amount = amount as u32;
         event.publish();
     }

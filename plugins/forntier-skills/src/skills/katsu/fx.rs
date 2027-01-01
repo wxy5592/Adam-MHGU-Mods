@@ -4,8 +4,8 @@ use mhgu_sdk::weapon::style::{
     particle::{self, Anchor, Bank},
     sound,
 };
-static GUARD: sound::Bank = sound::Bank::new(cr"sound\se\pl\frontier_katsu\guard");
-static BANK: Bank = Bank::new(
+pub(in crate::skills) static GUARD: sound::Bank = sound::Bank::new_async(cr"sound\se\pl\frontier_katsu\guard");
+pub(in crate::skills) static BANK: Bank = Bank::new_async(
     cr"effect\frontier_katsu\particles",
     include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),

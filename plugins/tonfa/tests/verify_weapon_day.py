@@ -129,7 +129,7 @@ def scenario(g, actor, monster, contact, hit, elapsed, damage, callbacks, set_ac
             g.stub(0x49694, lambda *_: 0)
             g.cpu.mem_write(packet + 8, struct.pack(
                 "<4BH2B4sIIHH4BIfI", 0, 1, 0, 9, 0, 4, 0, b"MHS1", 17,
-                0x50080, 41, 1, 0, 0, 0, 0, 0x1ffff, 100., 0))
+                0x50080, 41, 1, 0, 0, 0, 0, 0x0102ffff, 100., 0))
             assert g.run(0x1F51F4, 0, packet, 1, 1) == 1
             elapsed(30, False)
             g.cpu.mem_write(monster + 29728, b"\1")

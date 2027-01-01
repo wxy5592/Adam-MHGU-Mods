@@ -49,13 +49,16 @@ def motion_bank(g):
     g.put(manager, table)
     g.put(table + 48, loader)
 
+    requests = []
     def load(_, kind, path, flags):
         assert kind == 0x2125210 and flags == 1
         assert g.string(path) == r"player\mot\frontier_shuren\kicks"
+        requests.append(flags)
         return obj
 
     g.stub(loader, load)
     g.stub(0x957400, lambda a, res, slot, _: g.put(a + 3844 + 4 * slot, res))
+    return requests
 
 
 def verify(g):
@@ -82,11 +85,13 @@ def verify(g):
         g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x42200000)
         g.run(0x11681DC, a)
         assert g.cpu.reg_read(arm.UC_ARM_REG_S0) == struct.unpack("<I", struct.pack("<f", expected))[0]
+    if "lion_emit" in g.symbols:
+        requests = motion_bank(g)
     verify_refresh(g)
     if "lion_emit" not in g.symbols:
         print("E528 Focus and stat refresh passed, motions omitted by --no-fx")
         return
-    motion_bank(g)
+    assert requests == [1], requests
     g.put(a + 240, g.alloc(128))
     g.put(a + 1188, 1)
     g.put(g.get(a) + 376, g.get(g.get(a) + 520))
@@ -170,7 +175,8 @@ def verify(g):
         serial = g.half(c + 52)
         g.run(0x2B9484, a)
         assert g.half(c + 52) == serial + 1 and g.half(c + 56) == (10 if index else 1)
-    print("E528 Focus, native GU LMT load, both models, kicks, GS 5111, invulnerability and punch passed")
+    assert requests == [1], requests
+    print("E528 Focus, single LMT preload, both models, kicks, GS 5111, invulnerability and punch passed")
 
 
 def unavailable(g):

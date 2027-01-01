@@ -1,14 +1,20 @@
 //! Frontier blade and shield capsules, and family 87/1's separately moving sphere.
 use crate::{battle, fx, native, program, read, sound, write};
 use alloc::vec::Vec;
-use core::cell::UnsafeCell;
 use mhfz_sdk::combat::{HitWindow, attacker_hitstop};
 use mhfz_sdk::flavor;
 use mhgu_sdk::{
-    combat::collision::{CachedHitShape, ContactPool},
+    combat::{
+        collision::{CachedHitShape, ContactPool},
+        hit::HitPolicy,
+    },
     geometry::Angle,
+    hunter,
+    weapon::style::action::Attack,
+};
+use mhgu_sdk::{
+    hunter::party::{self, Member},
     sync::Shared,
-    weapon::style::{action::{Attack, melee::BLADE_CONTACT_OFFSETS}, hunter, particle, remote::PLAYER_COUNT},
 };
 
 const SPRINT_SLASH_FINISH_HIT: u16 = 221;
@@ -51,12 +57,12 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
         let Some(shape) = SHAPES[index].load() else {
             return;
         };
-        let shield = index != 0;
+        let shield = row.shield;
         // Vita 816D82B4 matches family 0 and the SDT ID, not a motion
         // name. In particular the Extreme shield loop has different rows.
         let enhanced = matches!(id, 131..=133 | 180..=182)
             && sigil(state).is_some_and(|bit| {
-                peer_sigil == Some(state) || (battle::live(0, actor) && flavor::enabled(bit))
+                peer_sigil == Some(state) || (hunter::local() == Some(actor) && flavor::enabled(bit))
             });
         if enhanced {
             let factor = if id >= 180 { 1.12 } else { 1.5 };
@@ -103,18 +109,13 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
             shape: shape.as_raw(),
             no_sharpness_cost: u32::from(shield),
         };
-        let hitstop = attacker_hitstop(row.source_hitstop);
-        let armed = if shield {
-            mhgu_sdk::weapon::style::action::stun::submit_with_hitstop(actor, &attack, row.stun, hitstop)
-        } else {
-            attack.submit_with_hitstop(actor, hitstop)
-        };
-        if armed && enhanced {
-            flavor::sigil_flash(actor);
+        let mut policy = HitPolicy::DEFAULT.hitstop(attacker_hitstop(row.source_hitstop));
+        if shield {
+            policy = policy.stun(row.stun);
+        } else if aerial_finisher {
+            policy = policy.first_impact(finisher_impact);
         }
-        if armed && aerial_finisher {
-            mhgu_sdk::weapon::style::action::melee::first_impact(actor, 0, finisher_impact);
-        }
+        if policy.submit(actor, &attack) && enhanced { flavor::sigil_flash(actor); }
     }
 }
 
@@ -160,10 +161,10 @@ unsafe fn weapon_day(hit: u32, saved: &mut Option<Bonus>, active: bool) {
 }
 
 struct Wave {
+    native_slot: Option<usize>,
     bonus: Option<Bonus>,
     pool: ContactPool,
-    owner: u32,
-    native: bool,
+    owner: Option<Member>,
     area: u8,
     origin: [f32; 3],
     direction: [f32; 2],
@@ -172,29 +173,22 @@ struct Wave {
     ring_reach: Option<f32>,
     ring_radius: f32,
 }
-struct Slot(UnsafeCell<Vec<Wave>>);
-unsafe impl Sync for Slot {}
-static WAVES: [Slot; 1 + PLAYER_COUNT] =
-    [const { Slot(UnsafeCell::new(Vec::new())) }; 1 + PLAYER_COUNT];
-pub fn reset(index: usize) {
-    clear(index, false);
-}
-pub fn clear(index: usize, native_only: bool) {
-    unsafe {
-        for w in &mut *WAVES[index].0.get() {
-            if native_only && !w.native {
-                continue;
-            }
-            w.owner = 0;
+// GU may retain queued contact addresses until the collision pass completes.
+// Disable contacts on retirement and keep their stable backing allocations.
+static WAVES: Shared<Vec<Wave>> = Shared::new(Vec::new());
+
+pub fn reset(actor: u32) {
+    WAVES.try_with(|waves| {
+        for w in waves
+            .iter_mut()
+            .filter(|w| w.owner.is_some_and(|m| m.actor == actor))
+        {
+            w.owner = None;
             for c in w.pool.iter() {
                 c.disable();
             }
         }
-    }
-}
-
-pub unsafe fn launch(actor: u32, index: usize, power: u16) {
-    unsafe { spawn(actor, index, power, None, false) }
+    });
 }
 
 pub unsafe fn preload_wave() {
@@ -206,20 +200,33 @@ pub unsafe fn preload_wave() {
     }
 }
 
-pub unsafe fn launch_native(actor: u32, index: usize) {
-    unsafe { spawn(actor, index, program::WAVE_POWER, None, true) }
+pub fn clear(index: usize, _: bool) {
+    WAVES.with(|waves| {
+        for w in waves.iter_mut().filter(|w| w.native_slot == Some(index)) {
+            w.owner = None;
+            for c in w.pool.iter() { c.disable(); }
+        }
+    });
 }
 
-pub unsafe fn launch_art(actor: u32, index: usize, tier: u32, native: bool) {
+pub unsafe fn launch_native(actor: u32, index: usize) {
+    unsafe { spawn(actor, None, Some(index)) }
+}
+
+pub unsafe fn launch(actor: u32) {
+    unsafe { spawn(actor, None, None) }
+}
+
+pub unsafe fn launch_art(actor: u32, tier: u32, native_slot: Option<usize>) {
     // Retail w01 HTS groups 10..12 have their furthest endpoints on the
     // diagonals (±d, ±d), each with capsule radius 125.
     if let Some(diagonal) = [175., 200., 300.].get(tier as usize) {
         let reach = (diagonal * core::f32::consts::SQRT_2 + 125.) * 1.15;
-        unsafe { spawn(actor, index, program::WAVE_POWER, Some(reach), native) };
+        unsafe { spawn(actor, Some(reach), native_slot) };
     }
 }
 
-unsafe fn spawn(actor: u32, index: usize, power: u16, ring_reach: Option<f32>, native: bool) {
+unsafe fn spawn(actor: u32, ring_reach: Option<f32>, native_slot: Option<usize>) {
     unsafe {
         let shape = if ring_reach.is_some() { &RING_SHAPE } else { &SHAPES[0] };
         let template = native!(0x2a8a88, actor, 1);
@@ -229,7 +236,7 @@ unsafe fn spawn(actor: u32, index: usize, power: u16, ring_reach: Option<f32>, n
         if template == 0 {
             return;
         }
-        let (origin, yaw) = particle::world_offset(actor, [0., program::WAVE_HEIGHT, 0.]);
+        let (origin, yaw) = hunter::world_offset(actor, [0., program::WAVE_HEIGHT, 0.]);
         if let Some(reach) = ring_reach {
             fx::round_force(origin, reach);
         } else {
@@ -238,47 +245,50 @@ unsafe fn spawn(actor: u32, index: usize, power: u16, ring_reach: Option<f32>, n
         sound::blade(actor, 22);
         let (sin, cos) = Angle::from_units(yaw).sin_cos();
         // Round Force can start during the previous spin wave's flight.
-        let waves = &mut *WAVES[index].0.get();
-        let w = if let Some(w) = waves.iter().position(|w| w.owner == 0) {
-            &mut waves[w]
-        } else {
-            waves.push(Wave {
-                bonus: None,
-                pool: ContactPool::new(1),
-                owner: 0,
-                native,
-                area: 0,
-                origin,
-                direction: [0.; 2],
-                center: origin,
-                age: 0.,
-                ring_reach,
-                ring_radius: 0.,
-            });
-            waves.last_mut().unwrap()
+        let Some(key) = party::member(actor) else {
+            return;
         };
-        w.owner = actor;
-        w.native = native;
-        w.bonus = None;
-        w.area = read(actor, 4180);
-        w.origin = origin;
-        w.direction = [sin, cos];
-        w.age = 0.;
-        w.center = origin;
-        w.ring_reach = ring_reach;
-        let mut hdp: [u32; 14] = read(template, 0);
-        hdp[0] = u32::from(program::WAVE_DURATION) * 2 << 16;
-        hdp[1] = hdp[1] & 0xffff0000 | u32::from(power);
-        hdp[8] &= !255;
-        hdp[9] &= !(255 << 8);
-        let contact = w.pool.iter().next().unwrap();
-        contact.prepare_world_attack(actor, &hdp, shape.as_raw());
-        let hit = contact.as_raw();
-        // 2B76CC has applied the oils and rolled this wave's weapon status.
-        write(hit, 86, read::<u8>(hit, 86) / 2); // KO
-        write(hit, 89, read::<u8>(hit, 89) / 2); // exhaust
-        // 2ACFB8 uses +80 for either element damage or status buildup.
-        write(hit, 80, read::<u16>(hit, 80) / 2);
+        WAVES.try_with(|waves| {
+            let w = if let Some(w) = waves.iter().position(|w| w.owner.is_none()) {
+                &mut waves[w]
+            } else {
+                waves.push(Wave {
+                    bonus: None, native_slot: None,
+                    pool: ContactPool::new(1),
+                    owner: None,
+                    area: 0,
+                    origin,
+                    direction: [0.; 2],
+                    center: origin,
+                    age: 0.,
+                    ring_reach,
+                    ring_radius: 0.,
+                });
+                waves.last_mut().unwrap()
+            };
+            w.owner = Some(key);
+            w.bonus = None;
+            w.native_slot = native_slot;
+            w.area = read(actor, 4180);
+            w.origin = origin;
+            w.direction = [sin, cos];
+            w.age = 0.;
+            w.center = origin;
+            w.ring_reach = ring_reach;
+            let mut hdp: [u32; 14] = read(template, 0);
+            hdp[0] = u32::from(program::WAVE_DURATION) * 2 << 16;
+            hdp[1] = hdp[1] & 0xffff0000 | u32::from(program::WAVE_POWER);
+            hdp[8] &= !255;
+            hdp[9] &= !(255 << 8);
+            let contact = w.pool.iter().next().unwrap();
+            HitPolicy::DEFAULT.world(actor, contact, &hdp, shape.as_raw());
+            let hit = contact.as_raw();
+            // 2B76CC has applied the oils and rolled this wave's weapon status.
+            write(hit, 86, read::<u8>(hit, 86) / 2); // KO
+            write(hit, 89, read::<u8>(hit, 89) / 2); // exhaust
+            // 2ACFB8 uses +80 for either element damage or status buildup.
+            write(hit, 80, read::<u16>(hit, 80) / 2);
+        });
     }
 }
 
@@ -288,9 +298,9 @@ pub unsafe extern "C" fn submit_waves(manager: u32) {
         // Before GU expands contacts, after weapon skills, oils and the
         // wave's own half-strength conversion. Never apply our switch to peers.
         let local = hunter::local().filter(|&a| hunter::is_quest(a));
-        let day = local.is_some_and(|a| battle::live(0, a)) && flavor::enabled(flavor::SNS_DAY);
+        let day = local.is_some_and(|a| party::member(a).is_some_and(|key| battle::live(key))) && flavor::enabled(flavor::SNS_DAY);
         HANDS.with(|hands| {
-            for (slot, offset) in hands.iter_mut().zip(BLADE_CONTACT_OFFSETS) {
+            for (slot, offset) in hands.iter_mut().zip(mhgu_sdk::combat::melee::BLADE_CONTACT_OFFSETS) {
                 if !day && slot.is_none() {
                     continue;
                 }
@@ -304,23 +314,18 @@ pub unsafe extern "C" fn submit_waves(manager: u32) {
                 *slot = None;
             }
         });
-        for (index, slot) in WAVES.iter().enumerate() {
-            for w in &mut *slot.0.get() {
-                let a = w.owner;
-                if a == 0 {
+        WAVES.try_with(|waves| {
+            for w in waves {
+                let Some(key) = w.owner else {
                     continue;
-                }
-                let live = if w.native {
-                    crate::native_wave::live(index, a)
-                } else {
-                    battle::live(index, a)
                 };
-                if !live
+                let a = key.actor;
+                if !key.current() || !w.native_slot.map_or_else(|| battle::live(key), |index| crate::native_wave::live(index, a))
                     || read::<u8>(a, 4180) != w.area
                     || read::<i16>(a, 5078) <= 0
                     || w.age >= 2. * f32::from(program::WAVE_DURATION)
                 {
-                    w.owner = 0;
+                    w.owner = None;
                     for c in w.pool.iter() {
                         c.disable();
                     }
@@ -346,38 +351,39 @@ pub unsafe extern "C" fn submit_waves(manager: u32) {
                     ];
                 }
                 let contact = w.pool.iter().next().unwrap();
-                if index == 0 {
+                if Some(a) == local {
                     weapon_day(contact.as_raw(), &mut w.bonus, day);
                 }
                 contact.enqueue(manager);
                 w.age += dt;
             }
-        }
+        });
     }
 }
 pub unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
     unsafe {
-        for slot in &WAVES {
-            for w in &*slot.0.get() {
-                if w.owner == owner
-                    && let Some(c) = w.pool.iter().find(|c| c.as_raw() == hit)
-                {
-                    if let Some(reach) = w.ring_reach {
-                        let [x, y, z] = w.origin;
-                        let vertices: [_; 8] = core::array::from_fn(|i| {
-                            let (sin, cos) = Angle::from_units((i as u16) << 13).sin_cos();
-                            [x + sin * w.ring_radius, y, z + cos * w.ring_radius]
-                        });
-                        let edges: [_; 8] =
-                            core::array::from_fn(|i| [vertices[i], vertices[(i + 1) % 8]]);
-                        return c.submit_world_capsules(&edges, 0.12 * reach);
+        WAVES
+            .try_with(|waves| {
+                for w in waves {
+                    if w.owner.is_some_and(|m| m.actor == owner && m.current())
+                        && let Some(c) = w.pool.iter().find(|c| c.as_raw() == hit)
+                    {
+                        if let Some(reach) = w.ring_reach {
+                            let [x, y, z] = w.origin;
+                            let vertices: [_; 8] = core::array::from_fn(|i| {
+                                let (sin, cos) = Angle::from_units((i as u16) << 13).sin_cos();
+                                [x + sin * w.ring_radius, y, z + cos * w.ring_radius]
+                            });
+                            let edges: [_; 8] =
+                                core::array::from_fn(|i| [vertices[i], vertices[(i + 1) % 8]]);
+                            return c.submit_world_capsules(&edges, 0.12 * reach);
+                        }
+                        // FZ 82C7CFF0[1] selects the radius-200 sphere at 8279B330.
+                        return u32::from(c.submit_world_sphere(w.center, 200.));
                     }
-                    // FZ 82C7CFF0[1] selects 8279B330 even with 74/1.
-                    // Only the blade uses reach-dependent shape 6.
-                    return u32::from(c.submit_world_sphere(w.center, 200.));
                 }
-            }
-        }
+                0
+            })
+            .unwrap_or(0)
     }
-    0
 }

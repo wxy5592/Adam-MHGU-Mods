@@ -109,5 +109,9 @@ pub fn dual_blades() -> Result<Vec<u8>> {
     mhgu_resource::tex::rgba8_unmipped(WIDTH as u32, HEIGHT as u32, &rgba)
 }
 
+pub mod ammo;
 mod long_sword;
-pub use long_sword::{convert as long_sword, encourage, hiden, magnet_panel, magnet_reticle, magnet_spike, switch_axe};
+pub use long_sword::{
+    convert as long_sword, encourage, hiden, magnet_panel, magnet_reticle, magnet_spike, skill_hud, kouryu,
+    light_bowgun, switch_axe,
+};

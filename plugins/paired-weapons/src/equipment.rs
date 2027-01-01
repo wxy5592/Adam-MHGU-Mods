@@ -8,7 +8,14 @@ macro_rules! gu {
     }};
     (@arg $a:expr)=>{u32}
 }
-pub(super) unsafe extern "C" fn lookup(slot: u32, out: *mut Item) -> bool {
+// The unified box maps a display cell to a resident GU slot. A projected
+// SDK weapon or missing-item icon is not a persistent GU equipment record.
+fn native_slot(save: u32, record: u32) -> Option<u32> {
+    let offset = record.checked_sub(save.checked_add(28)?)?;
+    (offset < 2000 * 44 && offset % 44 == 0).then_some(offset / 44)
+}
+
+unsafe extern "C" fn lookup(slot: u32, out: *mut Item) -> bool {
     unsafe {
         let Some(out) = out.as_mut() else {
             return false;
@@ -21,14 +28,27 @@ pub(super) unsafe extern "C" fn lookup(slot: u32, out: *mut Item) -> bool {
         if record == 0 {
             return false;
         }
-        if record != save + 28 + slot * 44 {
+        let Some(physical) = native_slot(save, record) else {
             // Extended weapons use the normal SDK selection, never a pair.
             *out = Item {
                 slot,
                 ..Item::default()
             };
             return true;
+        };
+        read_native(physical, out)
+    }
+}
+
+// Restore/snapshot already hold physical slot numbers. Do not map them again
+// when the SDK happens to have an equipment menu open.
+pub(super) unsafe fn read_native(slot: u32, out: &mut Item) -> bool {
+    unsafe {
+        let save = read::<u32>(forge::mem::text_addr(), 0x1856fe8);
+        if save == 0 || slot >= 2000 {
+            return false;
         }
+        let record = save + 28 + slot * 44;
         let category = read::<u32>(record, 4) & 31;
         if !(7..=21).contains(&category) {
             return false;
@@ -196,7 +216,7 @@ pub unsafe fn intercept(owner: u32) -> bool {
             }
             return true;
         }
-        let first = pending.map_or(slot, |d| d.first.slot);
+        let first = pending.map_or(slot, |d| d.display_slot);
         let mut item = Item::default();
         let capacity = gu!(0x1418e0, save, 0).min(2000);
         if grid && slot >= capacity && key & 0x4000 == 0 {
@@ -305,9 +325,7 @@ pub unsafe fn shade(panel: u32) {
             if cat == 0 {
                 continue;
             }
-            let native = record == save + 28 + slot * 44;
-            let eligible = slot != d.first.slot
-                && native
+            let eligible = native_slot(save, record).is_some_and(|i| i != d.first.slot)
                 && (7..=21).contains(&cat)
                 && gu!(0xdaea4, cat) == DB;
             if !eligible {
@@ -447,3 +465,4 @@ pub(super) unsafe fn detail_pair(record: u32, other: u32, flags: u32) -> Option<
     }
 }
 pub(super) mod detail;
+pub(super) mod compound;

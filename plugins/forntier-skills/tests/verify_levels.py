@@ -32,7 +32,177 @@ def select(g, name, value, slot=0):
         assert menu.leave(press)==2
 
 
+def new_settings(sdk):
+    from verify_overview import record, PATH
+    # A legacy character with Kaiki, Moushin and old tier/boost choices.
+    bits = (1 << 7) | (1 << 14) | (1 << 34) | (1 << 472) | (1 << 474) | (1 << 499)
+    g = start(sdk, {PATH.format(0): record(0, bits)})
+    write(g, g.eq + 1236, "B", 3)
+    select(g, "红焰的威光", "红焰的威光+1")
+    menu.preference(g, "红焰的威光", "喝强化", "关", "喝强化")
+    menu.preference(g, "喝", "喝强化", "喝强化")
+    bits ^= 1 << 499
+    bits |= (1 << 35) | (1 << 462)
+    for name, bit, boost, slot in (("雌伏", 36, 476, 16), ("幕无", 37, 477, 17)):
+        select(g, name, "开")
+        menu.preference(g, name, name + "强化", name + "强化", "关")
+        menu.preference(g, name, "显示队友特效", "跟随默认", "关")
+        bits |= (1 << bit) | (1 << boost) | (2 << (1013 - (slot - 2)*2))
+    key = PATH.format(0)
+    assert g.files[key] == record(0, bits), hex(int.from_bytes(g.files[key][8:-4], "little") ^ bits)
+    cold = g.reboot(g.files)
+    write(cold, cold.eq + 1236, "B", 3)
+    for slot in (0, 1, 2):
+        for name in ("雌伏", "幕无"):
+            menu.preference(cold, name, "技能开关", "关" if slot else "开", slot=slot)
+            menu.preference(cold, name, name + "强化", name + "强化" if slot else "关", slot=slot)
+        menu.preference(cold, "红焰的威光", "技能等级", "关" if slot else "红焰的威光+1", slot=slot)
+    select(cold, "红焰的威光", "红焰的威光+2")
+    assert cold.files[key] == record(0, bits ^ (1 << 462))
+    menu.preference(cold, "喝", "喝强化", "喝强化", "关")
+    menu.preference(cold, "红焰的威光", "喝强化", "关")
+    print("E472/E473, E514, E520, Z023/024/025, peer slots and legacy FSK1 bits passed")
+
+
+def ranged_settings(sdk):
+    from verify_overview import record, PATH
+    # Old rank/boost choices, including the neighbouring Vampire, Hiden and
+    # peer fields. Compare whole records with independent FSK1 checksums.
+    legacy = ((1 << 18) | (1 << 34) | (1 << 38) | (1 << 402) | (3 << 404)
+              | (3 << 406) | (1 << 472) | (1 << 474) | (1 << 981))
+    files = {PATH.format(i): record(i, legacy) for i in range(3)}
+    g = start(sdk, dict(files))
+    ammo, boost = "弹丸节约术", "弹丸节约术强化"
+    labels = ("关", "节约名人", "节约达人")
+    boosts = ("关", boost + "+1", boost + "+2")
+    write(g, g.eq + 1236, "B", 6)
+    menu.preference(g, ammo, "技能等级", "关")
+    menu.preference(g, "空隙", "技能开关", "关")
+    menu.preference(g, ammo, boost, boosts[1])
+    assert g.files == files
+
+    def check(slot, bits):
+        key = PATH.format(slot)
+        files[key] = record(slot, legacy | bits)
+        assert g.files == files, (slot, hex(int.from_bytes(g.files[key][8:-4], "little") ^ (legacy | bits)))
+
+    # Select the two new peer settings independently. They occupy slots 19/20.
+    menu.preference(g, ammo, "显示队友特效", "跟随默认", "关")
+    check(0, 2 << 979)
+    menu.preference(g, "空隙", "显示队友特效", "跟随默认", "开")
+    peer = (2 << 979) | (1 << 977)
+    check(0, peer)
+    select(g, "空隙", "开")
+    check(0, peer | (1 << 40))
+
+    for slot, rank in enumerate(labels):
+        bits = 0 if slot == 0 else (1 << 39) | ((2 - slot) << 398)
+        if slot == 0:
+            bits |= peer | (1 << 40)
+        select(g, ammo, rank, slot)
+        check(slot, bits)
+        old = boosts[1]
+        for z in (1, 2, 0):
+            if old != boosts[z]:
+                menu.preference(g, ammo, boost, old, boosts[z], slot=slot)
+                old = boosts[z]
+            check(slot, bits | ((z ^ 1) << 400))
+            with menu.window(g, slot) as (press, _, panel, text):
+                menu.open_list(g, press, panel, text)
+                group = menu.select_label(g, press, panel, text, ammo)
+                tier = min(3, slot + z) if slot else 0
+                assert text[group, 2] == ("关", "节约名人", "节约达人", "节约达人 ↑")[tier]
+                if tier:
+                    rates = ((), (15, 20), (30, 60), (47, 90))[tier]
+                    assert all(f"{n}%" in text["help"] for n in rates), text["help"]
+                press(menu.A)
+                assert text[3, 2] == rank and text[5, 2] == boosts[z]
+                press(menu.DOWN)
+                press(menu.DOWN)
+                assert "47%" in text["help"] and "90%" in text["help"]
+                press(menu.B)
+                assert menu.leave(press) == 2
+        if slot:
+            menu.preference(g, ammo, boost, boosts[0], boosts[slot], slot=slot)
+            check(slot, bits | ((slot ^ 1) << 400))
+
+    # A failed write leaves both the stored offset and editor value intact.
+    with menu.window(g, 1) as (press, _, panel, text):
+        menu.open_list(g, press, panel, text)
+        menu.select_label(g, press, panel, text, ammo)
+        press(menu.A)
+        press(menu.A)
+        press(menu.RIGHT)
+        g.fs_failures["write"] = 0x302
+        press(menu.A)
+        assert "未保存" in text["help"] and g.files == files
+        press(menu.B)
+        assert text[3, 2] == labels[1]
+        press(menu.B)
+        assert menu.leave(press) == 2
+
+    g = g.reboot(dict(files))
+    write(g, g.eq + 1236, "B", 10)
+    for slot in range(3):
+        menu.preference(g, ammo, "技能等级", labels[slot], slot=slot)
+        menu.preference(g, ammo, boost, boosts[slot], slot=slot)
+        menu.preference(g, "空隙", "技能开关", "关" if slot else "开", slot=slot)
+    select(g, "空隙", "关")
+    check(0, peer | (1 << 400))
+    select(g, ammo, labels[2], 1)
+    check(1, 1 << 39)
+    select(g, ammo, labels[1], 1)
+    check(1, (1 << 39) | (1 << 398))
+    select(g, ammo, "关", 1)
+    check(1, 0)
+
+    # Reserved offsets 2 and 3 cannot enable a hidden rank. Raw Z016 value
+    # 2 decodes outside the three choices and is read as disabled.
+    for i in (0, 1):
+        bad = legacy | (1 << 39) | ((2 + i) << 398) | (2 << 400)
+        files[PATH.format(i)] = record(i, bad)
+    g = g.reboot(dict(files))
+    write(g, g.eq + 1236, "B", 4)
+    for i in (0, 1):
+        menu.preference(g, ammo, "技能等级", "关", slot=i)
+        menu.preference(g, ammo, boost, "关", slot=i)
+    assert g.files == files
+    print("E453/E454/E523, Z016, bits 39/40 and 398..401, peer slots 19/20 and FSK1 isolation passed")
+
+
+def combined(sdk):
+    import encho, makunashi, shifuku, moushin
+    g = shifuku.setup(sdk)
+    a = g.actor
+    write(g, g.eq + 1236, "B", 11)
+    write(g, a + 9478, "H2xH", 16, 82)
+    makunashi.contacts(g)
+    select(g, "雌伏", "开")
+    select(g, "幕无", "开")
+    encho.choose(g, 2)
+    write(g, a + 5078, "h", 40)
+    lion.tick(g)
+    moushin.gp(g)
+    # The first timed GP adds three layers. E180 multiplies them, then
+    # boosted E458 adds a flat 100. E520 only modifies affinity and crit.
+    g.strike(12)
+    lion.tick(g)
+    for rank, attack, fire in ((2, 595, 44), (1, 430, 40), (0, 330, 37)):
+        encho.choose(g, rank)
+        panel = lion_stats._refresh(g)
+        assert panel == (attack, 25, fire, 22), (rank, panel)
+        makunashi.check(g, 1)
+    select(g, "雌伏", "关")
+    assert lion_stats._refresh(g) == (240, 25, 37, 22)
+    select(g, "幕无", "关")
+    assert lion_stats._refresh(g) == (240, -10, 37, 22)
+    print("E514 Valor DB + E520 + E472/E473: order, tier switch and independent removal passed")
+
+
 def verify(sdk):
+    ranged_settings(sdk)
+    new_settings(sdk)
+    combined(sdk)
     g=start(sdk)
     select(g, "反射", "反射+1")
     menu.preference(g, "反射", "反射强化", "反射强化+1", "反射强化+3")
@@ -155,7 +325,7 @@ def verify(sdk):
     select(g,"蓄力威力提升","蓄力威力提升+1")
     c=g.actor+12320
     calls=[]
-    g.stub(g.trampolines[0x176AD0],lambda _,h,*args:calls.append((g.half(h+56),g.half(h+80))) or 42)
+    g.stub(g.skill_resume,lambda _,h,*args:calls.append((g.half(h+56),g.half(h+80))) or 42)
     for weapon,row,power,add,elem in [(0,2,65,7,44),(2,9,76,9,38),(16,-35,338,25,38)]:
         write(g,g.eq+1236,"B",weapon)
         g.cpu.mem_write(c,bytes(184))
@@ -166,7 +336,7 @@ def verify(sdk):
         write(g,c+80,"H",37)
         write(g,c+109,"B",1)
         charge_power.capture(g,c,row, -row if row<0 else None)
-        g.run(0x176AD0,g.collision,c,g.enemy,0,0,0,0,0)
+        g.run(g.skill_contact,g.collision,c,g.enemy,0,0,0,0,0)
         assert calls.pop()==(power+add,elem)
     print("E455 native and imported motion and element passed")
 

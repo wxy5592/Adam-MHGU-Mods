@@ -17,7 +17,7 @@ struct Frame<'a> {
     sent: bool,
 }
 
-pub(in crate::skills::reflect) unsafe fn intercept(manager: u32, contact: u32, actor: u32) -> bool {
+pub(in crate::skills) unsafe fn intercept(manager: u32, contact: u32, actor: u32) -> bool {
     unsafe {
         if contact == 0 || ACTIVE.load(Ordering::Acquire) != contact {
             return false;

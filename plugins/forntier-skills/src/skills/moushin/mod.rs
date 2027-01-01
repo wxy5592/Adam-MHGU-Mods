@@ -20,27 +20,32 @@ pub(super) const SKILL: Skill = Skill {
     children: &[],
     install: None,
     changed: Some(changed),
-    events: Some(Subscription::new(
-        &[
-            Source::Contact,
-            Source::Guard,
-            Source::Valor,
-            Source::CollisionStart,
-            Source::Stats,
-            Source::Resistance,
-            Source::EvadeThreshold,
-            Source::StaminaLoss,
-        ],
-        apply,
-    )),
+    events: Some(
+        Subscription::new(
+            &[
+                Source::Contact,
+                Source::Guard,
+                Source::Valor,
+                Source::CollisionStart,
+                Source::Stats,
+                Source::Resistance,
+                Source::EvadeThreshold,
+                Source::StaminaLoss,
+            ],
+            apply,
+        )
+        .with_optional(Source::StaminaCap)
+        .with_optional(Source::Hunger)
+        .with_optional(Source::StaminaHud),
+    ),
 };
 pub(super) const MENU: super::MenuEntry = super::MenuEntry {
     bit: 14,
     effect_id: 516,
     name: c"猛进",
-    help: c"持刀命中或防御怪物攻击可蓄积。\r\n物攻提升50、130，二段起减少耗耐。\r\n强化可达三段，收刀清空。",
+    help: c"持刀命中或防御可蓄积，收刀清空。\r\n物攻提升50、130，二段起减少耗耐。\r\n强化三段耐力高于25时显示强走色。",
     sections: sections!(
-        "物攻共+50、130、200。二段减耗，\r\n强化三段约30秒免耗，随后退回二段。",
+        "物攻共+50、130、200。二段减耗，\r\n强化三段约30秒免耗，耐力上限不降。",
         "持刀蓄积达2000、10万、20万升段。\r\n勇气双刀GP成功每次增加1万。",
         "仅对自己生效，换区保留。\r\n收刀、力尽、换武器或关闭时清空。",
     ),
@@ -115,6 +120,16 @@ struct Run {
 }
 static RUN: Shared<Option<Run>> = Shared::new(None);
 
+pub(super) fn running() -> bool {
+    RUN.with(|s| s.is_some())
+}
+
+pub(super) fn reset() {
+    if RUN.with(Option::take).is_some() {
+        trace!("moushin quest exit");
+    }
+}
+
 fn changed() {
     if RUN.with(Option::take).is_some_and(|s| s.gauge.stage > 0) {
         equipment::request_refresh();
@@ -177,7 +192,7 @@ fn add(owner: Owner, delta: u32) {
     });
 }
 
-unsafe fn advance() {
+unsafe fn advance(direct: bool) {
     let Some(actor) = (unsafe { hunter::local() }) else {
         RUN.with(Option::take);
         return;
@@ -190,6 +205,14 @@ unsafe fn advance() {
         return;
     }
     let dt = scene_frames();
+    if direct
+        && dt > 0.
+        && dt <= 120.
+        && let Some(owner) = owner
+    {
+        // Use the same Z026 cap as a regular hit. Only draw starts the effect.
+        add(owner, THIRD);
+    }
     let (old, stage, _pulse) = RUN.with(|state| {
         let Some(s) = state else { return (0, 0, false) };
         let old = s.gauge.stage;
@@ -200,6 +223,15 @@ unsafe fn advance() {
         let mut pulse = false;
         if dt > 0. && dt <= 120. {
             s.frames += dt;
+            if direct {
+                let target = if s.gauge.points == THIRD { 3 } else { 2 };
+                if target == 3 {
+                    s.gauge.time = 30.;
+                }
+                if old != target {
+                    s.frames = s.frames.max(2.);
+                }
+            }
             while s.frames >= 2. {
                 s.frames -= 2.;
                 pulse |= tick(&mut s.gauge);
@@ -234,8 +266,9 @@ unsafe fn strike(contact: u32, target: u32) {
 
 unsafe fn apply(event: Event<'_>) {
     if matches!(event, Event::CollisionStart { .. }) {
-        if RUN.with(|s| s.is_some()) {
-            unsafe { advance() };
+        let direct = super::direct::active(SKILL.effect_id);
+        if direct || running() {
+            unsafe { advance(direct) };
         }
         return;
     }
@@ -257,6 +290,8 @@ unsafe fn apply(event: Event<'_>) {
                 }
             }
             Event::Stats { actor, modifiers } => modifiers.add_attack(BONUS[level(actor)]),
+            Event::StaminaHud { actor, dash } if level(actor) == 3 => dash.grant(),
+            Event::StaminaCapLoss { actor, waive, .. } if level(actor) == 3 => waive.grant(),
             Event::StaminaLoss {
                 actor,
                 running,

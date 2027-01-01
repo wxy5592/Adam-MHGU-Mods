@@ -1,9 +1,8 @@
 use crate::program::{self, param};
-use mhfz_sdk::flavor;
 use mhgu_sdk::{
-    sync::Shared,
+    combat::melee::PartContact,
+    hunter::party::HunterStates,
     weapon::style::{
-        action::melee::PartContact,
         hud::{GaugePlate, METER_SPRITES, Meter, MeterSprite, MeterTrack, Signal},
         movement,
     },
@@ -12,15 +11,11 @@ use mhgu_sdk::{
 const UNIT: u16 = param(1420);
 const SEGMENTS: u16 = param(1422);
 const HIDEN_SEGMENTS: u16 = param(1424);
+use mhfz_sdk::flavor;
+#[path="hiden_hud.rs"] mod hiden_hud;
 const DANCE_FLASH_PERIOD: u16 = 109;
 pub static ART: GaugePlate =
     GaugePlate::new(0x465a5446, cr"GUI\frontier_tf\gauge", [0.; 4]).with_cells(32, [144, 72]);
-// Additional crops in the same 4608 x 1024 sheet. Both areas were transparent
-// in the old Tonfa ARC, keeping the other sprites valid with legacy resources.
-static SIX_FRAME: GaugePlate =
-    GaugePlate::new(0x465a5436, cr"GUI\frontier_tf\gauge", [0.; 4]).with_cells(24, [192, 72]);
-static SIX_FILL: GaugePlate =
-    GaugePlate::new(0x465a5437, cr"GUI\frontier_tf\gauge", [0.; 4]).with_cells(24, [192, 16]);
 #[derive(Clone, Copy)]
 struct EvadedStrike {
     serial: u16,
@@ -30,8 +25,8 @@ struct EvadedStrike {
 
 #[derive(Default)]
 struct Gauges {
-    actor: u32,
     segments: u16,
+    actor: u32,
     form: u8,
     combo: u16,
     ex: u16,
@@ -52,8 +47,8 @@ struct Gauges {
     evaded: [Option<EvadedStrike>; 32],
 }
 const EMPTY: Gauges = Gauges {
-    actor: 0,
     segments: SEGMENTS,
+    actor: 0,
     form: program::INITIAL_FORM,
     combo: 0,
     ex: 0,
@@ -73,20 +68,24 @@ const EMPTY: Gauges = Gauges {
     ex_enabled: true,
     evaded: [None; 32],
 };
-static LOCAL: Shared<Gauges> = Shared::new(EMPTY);
+static GAUGES: HunterStates<Gauges> = HunterStates::new(|| EMPTY);
 
-fn with_gauges<R>(visit: impl FnOnce(&mut Gauges) -> R) -> R {
+pub fn remove(actor: u32) {
+    GAUGES.remove(actor);
+}
+
+fn with_gauges<R: Default>(actor: u32, visit: impl FnOnce(&mut Gauges) -> R) -> R {
     // A render-thread HUD sample cannot query the game-thread HID1 service.
     // Read the last synchronized state there, without dropping a sixth cell.
     if !mhgu_sdk::service::on_game_thread() {
-        return LOCAL.with(visit);
+        return GAUGES.with(actor, visit);
     }
     let segments = if flavor::hiden::active(17) {
         HIDEN_SEGMENTS
     } else {
         SEGMENTS
     };
-    LOCAL.with(|g| {
+    GAUGES.with(actor, |g| {
         if g.segments != segments {
             g.segments = segments;
             let cap = g.cap();
@@ -100,7 +99,7 @@ fn with_gauges<R>(visit: impl FnOnce(&mut Gauges) -> R) -> R {
 }
 
 pub(super) fn local_tier(actor: u32) -> Option<u8> {
-    with_gauges(|g| (actor != 0 && g.actor == actor).then(|| g.tier() as u8))
+    with_gauges(actor, |g| (actor != 0 && g.actor == actor).then(|| g.tier() as u8))
 }
 
 impl Gauges {
@@ -152,13 +151,13 @@ impl Gauges {
 }
 
 pub fn reset(actor: u32) {
-    LOCAL.with(|g| *g = Gauges { actor, ..EMPTY });
+    with_gauges(actor, |g| *g = Gauges { actor, ..EMPTY });
 }
-pub fn form(form: u8) {
-    LOCAL.with(|g| g.form = form);
+pub fn form(actor: u32, form: u8) {
+    with_gauges(actor, |g| g.form = form);
 }
-pub fn start_dance() {
-    LOCAL.with(|g| {
+pub fn start_dance(actor: u32) {
+    with_gauges(actor, |g| {
         g.dance_hits = Some(0);
         g.dance_flash = 0;
     });
@@ -166,6 +165,7 @@ pub fn start_dance() {
 // 81ECA402 gives form changes and dodges a quarter-speed clock. While
 // airborne, the launch clips have a further quarter rate and attacks a half rate.
 pub fn tick(
+    actor: u32,
     elapsed: f32,
     id: Option<u8>,
     clip: u16,
@@ -173,7 +173,7 @@ pub fn tick(
     public_slow: bool,
     dance_hits: Option<u8>,
 ) {
-    let pulse_actor = with_gauges(|g| {
+    let pulse_actor = with_gauges(actor, |g| {
         g.dance_hits = dance_hits;
         // 81ED20A8, 81ED2022 and 81ED1F1C disable EX gain throughout the fist dance.
         g.ex_enabled = !matches!(id, Some(57 | 58 | 118..=126 | 137 | 138));
@@ -188,22 +188,7 @@ pub fn tick(
         let slow = public_slow
             || matches!(
                 id,
-                Some(
-                    6
-                    | 7
-                    | 35
-                    | 39
-                    | 46
-                    | 59
-                    | 63
-                    | 67
-                    | 75..=81
-                    | 84
-                    | 85
-                    | 100..=113
-                    | 136
-                    | program::SPRINT,
-                )
+                Some(6 | 7 | 35 | 39 | 46 | 59 | 63 | 67 | 75..=81 | 84 | 85 | 100..=113 | 136 | program::SPRINT)
             );
         let air_rate = if !airborne {
             1.
@@ -261,7 +246,7 @@ pub fn tick(
 pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::AttackScene<'_>) {
     let actor = scene.owner();
     let invulnerable = unsafe { movement::evade_invulnerability_remaining(actor) } > 0.;
-    let show_bonus = with_gauges(|g| {
+    let show_bonus = with_gauges(actor, |g| {
         if g.actor != actor {
             return false;
         }
@@ -315,28 +300,35 @@ pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::Att
         crate::fx::evade_bonus(actor);
     }
 }
-pub fn sample() -> mhgu_sdk::weapon::style::remote::PositionSample {
-    with_gauges(|g| mhgu_sdk::weapon::style::remote::PositionSample {
-        action: g.tier() as u8,
-        weapon: g.form | u8::from(g.evade_bonus > 0.),
-    })
+pub fn sample(actor: u32) -> mhgu_sdk::weapon::style::remote::PositionSample {
+    with_gauges(actor, |g| Some(mhgu_sdk::weapon::style::remote::PositionSample {
+            action: g.tier() as u8,
+            weapon: g.form | u8::from(g.evade_bonus > 0.),
+        }))
+        .unwrap_or(mhgu_sdk::weapon::style::remote::PositionSample {
+            action: u8::MAX,
+            weapon: u8::MAX,
+        })
 }
-pub fn has_ex() -> bool {
-    with_gauges(|g| g.ex != 0)
+pub fn has_ex(actor: u32) -> bool {
+    with_gauges(actor, |g| g.ex != 0)
 }
-pub fn ready() -> bool {
-    with_gauges(|g| g.ex >= UNIT)
+pub fn ready(actor: u32) -> bool {
+    with_gauges(actor, |g| g.ex >= UNIT)
 }
-pub fn spend(amount: u16) {
-    with_gauges(|g| {
+pub fn spend(actor: u32, amount: u16) {
+    with_gauges(actor, |g| {
         if g.resonance <= 0. {
             g.ex = g.ex.saturating_sub(amount)
         }
     });
 }
-pub fn resonate(parts: u8) {
+pub fn resonate(actor: u32, parts: u8) {
     let ticks = param(1546 + 2 * usize::from((parts - 1).min(2)));
-    LOCAL.with(|g| {
+    with_gauges(actor, |g| {
+        if g.actor != actor {
+            return;
+        }
         if g.resonance <= 0. {
             g.resonance_peak = 0.;
         }
@@ -344,8 +336,8 @@ pub fn resonate(parts: u8) {
         g.resonance_peak = g.resonance_peak.max(g.resonance);
     });
 }
-pub fn take_hit() -> bool {
-    LOCAL.with(|g| core::mem::take(&mut g.landed_hit))
+pub fn take_hit(actor: u32) -> bool {
+    with_gauges(actor, |g| core::mem::take(&mut g.landed_hit))
 }
 pub extern "C" fn impact(actor: u32, hit: &PartContact) {
     if hit.owned || hit.local && crate::dragon::detonator(hit.tag) {
@@ -354,7 +346,7 @@ pub extern "C" fn impact(actor: u32, hit: &PartContact) {
     if !hit.local || crate::dragon::detonator(hit.tag) {
         return;
     }
-    with_gauges(|g| {
+    with_gauges(actor, |g| {
         if g.actor != actor {
             return;
         }
@@ -416,13 +408,9 @@ fn artwork(g: &Gauges) -> [MeterSprite; METER_SPRITES] {
     sprites[0] = sprite(65 * long + timer, 0., 0.);
     sprites[1] = sprite(130, 144., 0.);
     if g.segments == HIDEN_SEGMENTS {
-        sprites[1].atlas = Some(&SIX_FRAME);
-        sprites[1].frame = 13 * 24 + 23;
+        hiden_hud::set_border(&mut sprites[1]);
     }
-    let sixth = |index, x, y| MeterSprite {
-        atlas: Some(&SIX_FILL),
-        ..sprite(6 * 24 + index, x, y)
-    };
+    let sixth = |index, x, y| hiden_hud::fill(index, sprite(0, x, y));
     let resonance = g.resonance / g.resonance_peak.max(1.);
     let pixels = |value, stride| (u32::from(value) * stride / u32::from(UNIT)) as u16;
     let ex_pixels = pixels(g.shown_ex, 28);
@@ -479,8 +467,11 @@ fn artwork(g: &Gauges) -> [MeterSprite; METER_SPRITES] {
     sprites
 }
 
-pub extern "C" fn meter(_: u32) -> Meter {
-    with_gauges(|g| Meter {
+pub extern "C" fn meter(actor: u32) -> Meter {
+    if unsafe { mhgu_sdk::hunter::local() } != Some(actor) {
+        return Meter::default();
+    }
+    with_gauges(actor, |g| Meter {
         charge: g.ex,
         units_per_segment: UNIT,
         segments: g.segments as u8,

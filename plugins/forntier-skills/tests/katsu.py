@@ -153,10 +153,10 @@ def verify_peers(g, peer):
     write(peer, h + 109, "B", 1)
     write(peer, h + 56, "hB", 20, 1)
     write(peer, h + 86, "B", 5)
-    peer.stub(peer.trampolines[0x176AD0], lambda _, c, *args: peer.cpu.mem_read(c + 86, 1)[0])
+    peer.stub(peer.skill_resume, lambda _, c, *args: peer.cpu.mem_read(c + 86, 1)[0])
     for w, roll, expected in [(0, 89, 6), (0, 90, 5), (2, 99, 7), (13, 20, 5), (14, 89, 6), (11, 19, 6)]:
         write(peer, peer.eq + 1236, "B", w)
-        assert peer.run(0x176AD0, peer.collision, h, 0, 0, 0, 0, 0, 0) == expected
+        assert peer.run(peer.skill_contact, peer.collision, h, 0, 0, 0, 0, 0, 0) == expected
         assert peer.cpu.mem_read(h + 86, 1)[0] == 5
     write(peer, a + 4180, "B", 8)
     tick(peer)

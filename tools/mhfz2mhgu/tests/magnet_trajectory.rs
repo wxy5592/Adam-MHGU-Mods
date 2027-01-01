@@ -166,6 +166,53 @@ impl<'a> Original<'a> {
             })
             .collect()
     }
+
+    // FZ 8173208A presents the last authored pose for one 30 Hz tick.
+    // GU 951A80 has an exclusive end. Check the extra half tick and restart
+    // against the source keys, independently for the body and weapon.
+    fn expected(&self, frame: usize, restart: i32, hunter: bool) -> Vec<Pose> {
+        if frame < self.frames || restart < 0 {
+            return self.sample(frame);
+        }
+        let last = self.frames - 1;
+        let restart = restart as usize;
+        assert!(restart <= last);
+        // A longer paired track holds this track's final sample.
+        let half_tick = frame == self.frames;
+        let mut end = self.sample(last);
+        let mut next = self.sample(restart);
+        if hunter {
+            // GU stores the carrier rotation together with the hips. Compose
+            // the FZ joints *before* interpolating the local pose.
+            for pose in [&mut end, &mut next] {
+                let carrier = pose[1].rot;
+                pose[2].pos = carrier * pose[2].pos;
+                pose[2].rot = carrier * pose[2].rot;
+                pose[1].rot = Quat::IDENTITY;
+            }
+            // FZ 81732754 / 81007BCE and GU 53A5BC consume displacements.
+            // The restarted tick travels its source delta, without returning
+            // to the absolute position of the earlier loop key.
+            let delta = |step: usize| {
+                let from = restart.saturating_sub(step);
+                self.sample((from + step).min(last))[1].pos - self.sample(from)[1].pos
+            };
+            next[1].pos = end[1].pos + delta(2);
+            if half_tick {
+                next[1].pos -= delta(1);
+            }
+        }
+        if half_tick {
+            for (i, (a, b)) in end.iter().zip(&mut next).enumerate() {
+                if !hunter || i != 1 {
+                    b.pos = a.pos.lerp(b.pos, 0.5);
+                }
+                b.scale = a.scale.lerp(b.scale, 0.5);
+                b.rot = a.rot.slerp(b.rot, 0.5);
+            }
+        }
+        next
+    }
 }
 struct Clip<'a> {
     bank: &'a [u8],
@@ -290,6 +337,108 @@ fn check_action_tables(dat: &Path, sdt: &[u8], program: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Export pose samples for the supplemental appearance viewer. The input is
+/// the quantized MOD position divided by 32767. The inverse bind matrices
+/// already contain the model's dequantization scale and offset.
+#[test]
+#[ignore = "requires ZIN_ASSETS and the packaged Magnet Spike motion bank"]
+fn zin_weapon_poses() -> Result<()> {
+    let out = std::path::PathBuf::from(env::var("ZIN_ASSETS")?);
+    let original = env::var_os("ZIN_MS_BASE").map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../plugins/magnet-spike/dist/magnet-spike/romfs/nativeNX/arc/frontier/magnet_spike.arc"));
+    let banks = archives(&original)?;
+    let models = archives(&out.join("zin_ms.arc"))?;
+    let reference = Skeleton::model(&banks[r"weapon\frontier\magnet_spike\wk451"]);
+    let bank = &banks[r"weapon\frontier\magnet_spike\mot\0"];
+    for name in ["wk401", "zin"] {
+        let model = &models[&format!(r"weapon\adam\zin_ms\{name}")];
+        let rig = Skeleton::model(model);
+        assert_eq!(rig.ids, reference.ids);
+        assert_eq!(rig.parents, reference.parents);
+        assert_eq!(rig.rest.len(), 11);
+        for (a, b) in rig.rest.iter().zip(&reference.rest) {
+            assert!(a.matrix().abs_diff_eq(b.matrix(), 0.0001));
+        }
+        let inverse = word(model, 36) + 11 * (24 + 64);
+        let bind: Vec<_> = (0..11)
+            .map(|i| Mat4::from_cols_array(&floats(model, inverse + i * 64)))
+            .collect();
+        let vertices = word(model, 52);
+        let mut count = [0usize; 11];
+        let mut poses = vec![];
+        for (slot, mode) in [(1, "slash"), (20, "impact")] {
+            let clip = Clip::at(bank, slot).context("missing drawn stance")?;
+            let (local, root) = clip.sample(&rig, 0);
+            let world = globals(&local, &rig.parents, Mat4::from_translation(root));
+            // Remove the wrist/socket orientation only. Keep the actual
+            // telescoping, pivot and hinge transforms of this stance.
+            let basis = world[3].inverse();
+            let skin: Vec<_> = world
+                .iter()
+                .zip(&bind)
+                .map(|(m, b)| basis * *m * *b)
+                .collect();
+            let mut lo = Vec3::splat(f32::INFINITY);
+            let mut hi = Vec3::splat(f32::NEG_INFINITY);
+            for i in 0..word(model, 12) {
+                let v = vertices + i * 28;
+                let id = usize::from(model[v + 16]);
+                assert_eq!(half(model, v + 6), 32767);
+                let p = Vec3::from_array(std::array::from_fn(|k| {
+                    half(model, v + 2 * k) as f32 / 32767.
+                }));
+                let position = skin[id].transform_point3(p);
+                assert!(position.is_finite());
+                lo = lo.min(position);
+                hi = hi.max(position);
+                count[id] += 1;
+            }
+            println!("{name} {mode} bounds: {lo:.1} .. {hi:.1}");
+            if name == "zin" {
+                let bytes = skin
+                    .iter()
+                    .flat_map(|m| m.to_cols_array())
+                    .flat_map(f32::to_le_bytes)
+                    .collect::<Vec<_>>();
+                fs::write(out.join(format!("{mode}.bin")), bytes)?;
+            }
+            poses.push(skin);
+        }
+        assert!(count[3..].iter().all(|&n| n > 0));
+        if name == "zin" {
+            // Only the two wk408 crescents use the sliding joints. Their
+            // inner tips stay apart when drawn and tuck inside when folded.
+            assert_eq!(half(model, 8), 6);
+            assert_eq!((count[6], count[8]), (136, 136)); // two poses
+            for (mode, skin) in poses.iter().enumerate() {
+                let mut reach = [0_f32; 2];
+                for i in 0..word(model, 12) {
+                    let v = vertices + i * 28;
+                    let id = usize::from(model[v + 16]);
+                    if !matches!(id, 6 | 8) {
+                        continue;
+                    }
+                    let p = Vec3::from_array(std::array::from_fn(|k| {
+                        half(model, v + 2 * k) as f32 / 32767.
+                    }));
+                    let side = (id - 6) / 2;
+                    let x = skin[id].transform_point3(p).x * [-1., 1.][side];
+                    assert!(x > 0., "blade crossed centre in pose {mode}");
+                    reach[side] = reach[side].max(x);
+                }
+                // Approved poses, before MOD quantization: 156.4/156.5 and 80.9/81.0.
+                let expected = if mode == 0 { 156.2..156.7 } else { 80.7..81.2 };
+                assert!(reach.iter().all(|x| expected.contains(x)), "{mode}: {reach:?}");
+            }
+        }
+        for i in [5, 7] {
+            assert!(!poses[0][i].abs_diff_eq(poses[1][i], 0.1));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires MHFZ_DAT, MHGU_ROMFS and the packaged magnet_spike.arc"]
 fn every_motion_frame() -> Result<()> {
@@ -379,23 +528,28 @@ fn every_motion_frame() -> Result<()> {
                 assert_eq!(word(clip.bank, clip.directory + 12) as i32, loop_point);
                 assert_eq!(
                     clip.frames(),
-                    original.frames + 2 * usize::from(
-                        loop_point >= 0 || group == 0 && matches!(slot, 6 | 7 | 10 | 11 | 21 | 84)
-                    )
+                    original.frames
+                        + 2 * usize::from(
+                            loop_point >= 0
+                                || group == 0 && matches!(slot, 6 | 7 | 10 | 11 | 21 | 84)
+                        )
                 );
                 let (part_group, part_slot) = if (group, slot) == (0, 84) {
                     (1, 1) // Common slash grip, w13w 101.
                 } else {
                     (group, slot)
                 };
-                let source_part = part.motion(part_group, part_slot)?.context("missing w13w motion")?;
+                let source_part = part
+                    .motion(part_group, part_slot)?
+                    .context("missing w13w motion")?;
                 let part_loop = if source_part.metadata_present == 1 {
                     f32::from_bits(source_part.metadata) as i32
                 } else {
                     -1
                 };
                 let weapon = Original::new(&rig, &[(source_part, 0)])?;
-                let weapon_bank = &packed[&format!(r"weapon\frontier\magnet_spike\mot\{part_group}")];
+                let weapon_bank =
+                    &packed[&format!(r"weapon\frontier\magnet_spike\mot\{part_group}")];
                 let part_clip =
                     Clip::at(weapon_bank, part_slot).context("missing packaged w13w clip")?;
                 assert_eq!(
@@ -410,11 +564,19 @@ fn every_motion_frame() -> Result<()> {
                 // Compare every authored frame, including any longer part tail.
                 let samples = clip.frames().max(part_clip.frames());
                 for f in 0..samples {
-                    let src = globals(&original.sample(f), &parents, Mat4::IDENTITY);
+                    let src = globals(
+                        &original.expected(f, loop_point, true),
+                        &parents,
+                        Mat4::IDENTITY,
+                    );
                     let (dst, root) = clip.sample(&body, f);
                     let dst = globals(&dst, &body.parents, Mat4::from_translation(root));
                     let pf = f.min(part_clip.frames() - 1);
-                    let sw = globals(&weapon.sample(pf), &part_parents, Mat4::IDENTITY);
+                    let sw = globals(
+                        &weapon.expected(pf, part_loop, false),
+                        &part_parents,
+                        Mat4::IDENTITY,
+                    );
                     let (wp, wr) = part_clip.sample(&part_gu, pf);
                     let dw = globals(&wp, &part_gu.parents, Mat4::from_translation(wr));
                     let back = Mat4::from_scale_rotation_translation(
@@ -460,6 +622,7 @@ fn every_motion_frame() -> Result<()> {
         "{clips} sex/clip pairs, {frames} frames. Worst socket {:?}, hit endpoint {:?}",
         socket_error, worst
     );
+    assert_eq!((clips, frames), (318, 25086));
     assert!(worst.0 < 0.65 && socket_error.0 < 0.10);
     Ok(())
 }
@@ -562,8 +725,68 @@ fn every_motion_media_row() -> Result<()> {
     }
     assert_eq!(suppressed, [304, 1]);
     assert_eq!(source_fx.len(), 962 * 18);
-    assert_eq!(particles, source_fx);
+
+    // 1018 holds plcom 413, not the original w13 attack. Verify both
+    // the displaced attack events and the replacement's sole type-8 no-op
+    // (817BD8FE) before comparing every byte of the delivered timeline.
+    let common = word(&source, 0x618);
+    let events = (0..word(&source, common))
+        .map(|i| word(&source, common + 4) + 8 * i)
+        .filter(|&entry| half(&source, entry) == 413)
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 1);
+    assert_eq!(half(&source, events[0] + 2), 1);
+    let event = word(&source, events[0] + 4);
+    assert_eq!(
+        std::array::from_fn(|i| half(&source, event + i * 2)),
+        [0, 8, 2, 14, 0, 0, 0, 0]
+    );
+    let (attack, retained): (Vec<_>, Vec<_>) = source_fx
+        .chunks_exact(18)
+        .partition(|row| half(row, 0) == 1018);
+    assert_eq!(attack.len(), 15);
+    assert!(attack.iter().all(|row| half(row, 6) == 4037));
+    assert_eq!(retained.len(), 947);
+    assert_eq!(particles.len(), 947 * 18);
+    for (i, (actual, expected)) in particles.chunks_exact(18).zip(retained).enumerate() {
+        assert_eq!(actual, expected, "motion FX row {i}");
+    }
+    // The strokes and family 21 finish (817BEDEC, frame 274) are separate
+    // from the motion FX table. SHARPEN_SPARKS indexes the third-last route.
+    let routes = fs::read(assets.join("frontier_ms_routes.bin"))?;
+    assert_eq!(routes.len() % 4, 0);
+    let sparks = routes.len() - 12;
+    assert_eq!(half(&routes, sparks + 2), 3);
+    assert_eq!(half(&routes, sparks + 6), 6);
+    for offset in [sparks, sparks + 4] {
+        assert_eq!(
+            half(&routes, offset) + half(&routes, offset + 2),
+            half(&routes, offset + 4)
+        );
+    }
+
     assert_eq!(native_se.iter().map(Vec::len).sum::<usize>(), 1313);
+    // The w13 directory contains no sound at 1018. Common motion 413
+    // dispatches these cues through 81758440, outside mhfdat[0x61c].
+    assert!(native_se[18].is_empty());
+    for (frame, bank, cue) in [
+        (30u16, 2, 10),
+        (50, 3, 0),
+        (52, 4, 0),
+        (100, 1, 72),
+        (100, 4, 4),
+        (146, 1, 72),
+        (192, 1, 72),
+        (192, 4, 4),
+        (240, 1, 72),
+        (274, 1, 54),
+        (324, 2, 11),
+        (346, 3, 0),
+    ] {
+        let [lo, hi] = frame.to_le_bytes();
+        native_se[18].push([lo, hi, bank, 1, cue, 8, 0, 0, 0, 0, 0, 0]);
+    }
+    assert_eq!(sounds.len(), 500 * 4 + (1313 + 12) * 12);
     for (clip, expected) in native_se.iter_mut().enumerate() {
         expected.sort_by_key(|r| half(r, 0));
         let offset = half(&sounds, 4 * clip);

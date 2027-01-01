@@ -1,8 +1,9 @@
 use mhfz_sdk::effects::{self, MotionClock};
 use mhgu_sdk::geometry::Angle;
-use mhgu_sdk::weapon::style::hunter;
+use mhgu_sdk::hunter;
 use mhgu_sdk::weapon::style::{
     action::MotionFrame,
+    guard::Feedback,
     particle::{self, Anchor, Bank},
 };
 
@@ -67,7 +68,7 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
     );
     if matches!(clip, 1022 | 1023)
         && window.contains(&8.)
-        && unsafe { mhgu_sdk::weapon::style::hunter::local() } == Some(actor)
+        && hunter::party::member(actor).is_some_and(|m| m.role.controlled())
     {
         // 817BFD78 projects each wrist independently, then emits with zero rotation.
         for node in [14, 18] {
@@ -367,6 +368,34 @@ const PIERCE_DESCENT_DELAYED: usize = PAIR_ROUTE - 1;
 const SHARPEN_SPARKS: usize = PIERCE_WAVE - 2;
 const JUMP_GROUND: usize = SHARPEN_SPARKS - 1;
 
+const GUARD_SPRAY: usize = JUMP_GROUND - 8;
+const GUARD_GLOW: usize = GUARD_SPRAY + 1;
+
+pub unsafe extern "C" fn guard_impact(actor: u32, point: &[f32; 3], yaw: u16) -> Feedback {
+    if actor == 0 || !unsafe { hunter::in_displayed_area(actor) } {
+        return Feedback::default();
+    }
+    // 16:6 plays its cue when the central glow is created.
+    let anchor = Anchor::World(*point, 0);
+    let mut spawned = false;
+    unsafe { FX.emit_tracked(GUARD_GLOW, anchor, |_| spawned = true) };
+    if !spawned {
+        return Feedback::default();
+    }
+    let sound = unsafe { crate::media::guard_impact(actor, *point) };
+    unsafe {
+        // 81F9FA5A draws a fresh variant on each of the first two ticks.
+        for first in [GUARD_GLOW + 1, GUARD_GLOW + 4] {
+            FX.emit(first + (particle::random_u32() % 3) as usize, anchor);
+        }
+        FX.emit(GUARD_SPRAY, Anchor::World(*point, yaw));
+    }
+    Feedback {
+        effect: true,
+        sound,
+    }
+}
+
 fn wrist_pair(actor: u32, route: usize) {
     if !unsafe { hunter::in_displayed_area(actor) } {
         return;
@@ -579,10 +608,10 @@ impl Charge {
                 self.sound_in = 0.;
             }
             self.clear();
-            let player = usize::from(unsafe { *((actor + 4177) as *const u8) });
-            if player >= 4 {
+            let Some(member) = mhgu_sdk::hunter::party::member(actor) else {
                 return;
-            }
+            };
+            let player = member.index();
             self.slot = Some(player * CHARGE_SLOTS);
             self.stage = stage;
             self.aura_pending = u32::MAX;

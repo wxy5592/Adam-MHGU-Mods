@@ -1,0 +1,20 @@
+{"patches":[
+  {"weapon": 16, "id": 4133, "source": "weapon/w16/magnet_spike.json", "expect": {"element": 6, "element2": 1}, "set": {"dual_attributes": true}},
+  {"weapon": 16, "id": 4134, "source": "weapon/w16/magnet_spike.json", "expect": {"element": 6, "element2": 1}, "set": {"dual_attributes": true}},
+  {"weapon": 16, "id": 4191, "source": "weapon/w16/magnet_spike.json", "expect": {"element": 8, "element2": 2}, "set": {"dual_attributes": true}},
+  {"weapon": 16, "id": 4192, "source": "weapon/w16/magnet_spike.json", "expect": {"element": 5, "element2": 8}, "set": {"dual_attributes": true}},
+  {"weapon": 16, "id": 4193, "source": "weapon/w16/magnet_spike.json", "expect": {"element": 3, "element2": 7}, "set": {"dual_attributes": true}},
+  {"weapon": 16, "id": 4200, "source": "weapon/w16/magnet_spike.json", "expect": {"element": 4, "element2": 9}, "set": {"dual_attributes": true}},
+  {"weapon": 16, "id": 4201, "source": "weapon/w16/magnet_spike.json", "expect": {"element": 4, "element2": 3}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4356, "source": "weapon/w17/adam_zin_tf.json", "expect": {"element": 3, "element2": 7}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4371, "source": "weapon/w17/tonfa.json", "expect": {"element": 6, "element2": 1}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4403, "source": "weapon/w17/tonfa.json", "expect": {"element": 6, "element2": 1}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4462, "source": "weapon/w17/tonfa.json", "expect": {"element": 8, "element2": 2}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4463, "source": "weapon/w17/tonfa.json", "expect": {"element": 5, "element2": 8}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4464, "source": "weapon/w17/tonfa.json", "expect": {"element": 3, "element2": 7}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4465, "source": "weapon/w17/tonfa.json", "expect": {"element": 3, "element2": 4}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4469, "source": "weapon/w17/tonfa.json", "expect": {"element": 4, "element2": 6}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4471, "source": "weapon/w17/tonfa.json", "expect": {"element": 4, "element2": 9}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4472, "source": "weapon/w17/tonfa.json", "expect": {"element": 4, "element2": 3}, "set": {"dual_attributes": true}},
+  {"weapon": 17, "id": 4474, "source": "weapon/w17/tonfa.json", "expect": {"element": 3, "element2": 7}, "set": {"dual_attributes": true}}
+]}

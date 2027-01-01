@@ -17,10 +17,10 @@ KIND = 0x1001
 
 
 def start(sdk, monster_first):
-    assert replay.PLUGIN.read_bytes() == (replay.ROOT / "frontier_skills.nro").read_bytes()
+    assert replay.PLUGIN.read_bytes() == (replay.BUILD / "frontier_skills.nro").read_bytes()
     g = replay.boot(replay.ELF, None, order=())
-    g.inline_hooks = g.inline_hooks | replay.SITES
-    g.grid_hooks = g.grid_hooks | replay.SITES
+    g.inline_hooks = g.inline_hooks | replay.SITES | {0x170968, 0x9D6F8}
+    g.grid_hooks = g.grid_hooks | replay.SITES | {0x170968, 0x9D6F8}
     g.symbols = dict(replay.symbols())
     replay.adam.load(g)
     replay.load_registration(g)
@@ -53,20 +53,30 @@ def start(sdk, monster_first):
     order = [(sdk, 0x9000000), (replay.PLUGIN, replay.BASE)]
     for path, base in order if monster_first else reversed(order):
         ex = g.load(path, base, {"mhgu_sdk_runtime_wait_for_host": lambda *_: 0})
-        for name in ("forge_onLoad", "forge_onInit", "forge_onUpdate"):
+        for name in ("forge_onLoad", "forge_onInit"):
             if name in ex:
                 g.run(ex[name], replay.MANAGER)
         if path == sdk:
-            api = api_for(g, b"mhgu::MonsterHunterHit", b"MHH1")
+            try:
+                api = g.get(api_for(g, b"mhgu::MonsterCombatV2", b"MCB2"))
+            except AssertionError:
+                api = api_for(g, b"mhgu::MonsterHunterHit", b"MHH1")
             callback = g.alloc(4)
-            g.stub(callback, lambda *_: g.events.append("MHH1"))
+            g.stub(callback, lambda *_: g.events.append("monster hit"))
             assert MONSTER not in g.hooks
             assert g.run(g.get(api), KIND, callback) == 1
             assert 0x9000000 <= g.hooks[MONSTER] < replay.BASE
         else:
             g.skill_exports = ex
-            assert replay.SITES <= g.hooks.keys(), g.logs
-            assert g.hooks[BODY] == g.symbols["skills_body"]
+    g.run(g.skill_exports["forge_onUpdate"], replay.MANAGER)
+    services = replay.hit_services(g)
+    assert (replay.SITES - services.keys()) <= g.hooks.keys(), g.logs
+    assert not services.keys() & g.hooks.keys()
+    assert g.hooks[BODY] == g.symbols["skills_body"]
+    g.skill_contact = (next(addr for name, addr in g.symbols.items()
+                            if name.endswith("7contact10hunter_hit"))
+                       if 0x176AD0 in services else 0x176AD0)
+    g.skill_resume = g.trampolines.get(0x176AD0, 0x176AD0)
     expected = [MONSTER, BODY] if monster_first else [BODY, MONSTER]
     assert [a for a in g.hooks if a in expected] == expected
     assert g.get(BODY - 4) == 0xEB003317
@@ -105,7 +115,7 @@ def contact(g):
     incoming = g.symbols["skills_incoming"]
     spy = g.cpu.hook_add(UC_HOOK_CODE, observe, begin=incoming, end=incoming)
     lion.settle_body(g, g.collision, body, actor, point)
-    assert g.events == ["GU", "MHH1", "E529"], g.events
+    assert g.events == ["GU", "monster hit", "E529"], g.events
     assert g.cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
     g.cpu.hook_del(spy)
     g.cpu.hook_del(g.traps.pop(resume))
@@ -125,7 +135,7 @@ def main():
         contact(lion.prepare(start(args.sdk, first)))
         lion.combat(lion.prepare(start(args.sdk, first)))
         hit.verify(start(args.sdk, first), both=True)
-        print(f"MHH1 {'before' if first else 'after'} E529: contact, combat and reflection passed")
+        print(f"Monster hit {'before' if first else 'after'} E529: contact, combat and reflection passed")
 
 
 if __name__ == "__main__":

@@ -13,14 +13,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from azure_pc import load_layers
 from verify_menu import MANAGER, PLUGIN, start
 from verify_native_fx import model_renderer
-from verify_style import character_save, SAVE as STYLE, select_character
+from verify_style import SAVE as STYLE, select_character
+from azure_sdk import selected_styles
 
 NX = (PLUGIN.parents[4] / "Adam-2-武器纹章/romfs/nativeNX")
 
 
 def engine(args, step):
     args.plugin = PLUGIN
-    g = start(args, {STYLE: character_save({0: 10})})
+    g = start(args, {STYLE: selected_styles({0: 10})})
     ex = g.load(PLUGIN.parents[4] / "Adam-1-边境武器配套/romfs/nativeNX/plugins/great_sword_extreme.nro", 0x9800000)
     for fn in ("forge_onLoad", "forge_onInit"):
         if fn in ex:
@@ -67,9 +68,7 @@ def compare(packet, layer, age, position, mirrors, trace):
         rgba, uv = native["rgba"], native["uv"][:2]
         assert max(abs(a-b) for a, b in zip(rgba, src.rgba)) <= 1
         assert math.dist(uv, src.uv) < 1e-5
-    # The renderer applies Frontier HD's RGB gain only to additive layers.
-    rgb = tuple((c*7+5)//10 for c in rgba[:3]) if packet.blend == 0 else rgba[:3]
-    assert max(abs(a-b) for a, b in zip((*packet.rgb, packet.alpha), (*rgb, rgba[3]))) <= 1, (
+    assert max(abs(a-b) for a, b in zip((*packet.rgb, packet.alpha), rgba)) <= 1, (
         layer.mesh, age, packet, rgba)
     # Keep the independent PC/Vita comparison above. GU uses an A=254
     # plateau for the additive coating only. Full alpha takes a different

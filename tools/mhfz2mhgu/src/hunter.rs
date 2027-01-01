@@ -1,5 +1,6 @@
 //! Frontier great sword w00: paired lower/upper MOT directories. Keep the three
 //! namespaces separate; a source slot is not a GU action or hit-data number.
+
 use super::{
     motion::{bake, finish_loop},
     read,
@@ -89,7 +90,9 @@ fn merge(rig: &Rig, layers: [Vec<Track>; 2], frames: usize) -> Result<Vec<Track>
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Weapon {
     GreatSword = 0,
+    Hammer = 2,
     SwordShield = 4,
+    LightBowgun = 5,
     DualBlades = 6,
     LongSword = 7,
     Gunlance = 9,
@@ -156,8 +159,10 @@ pub fn motions(dat: &Path, weapon: Weapon) -> Result<Vec<u8>> {
 
 pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset>> {
     let (source, stem, slots) = match weapon {
+        Weapon::Hammer => ("w02", "frontier_hm", [100, 15, 55]),
         Weapon::GreatSword => ("w00", "frontier_gs", [100, 15, 80]),
         Weapon::SwordShield => ("w04", "frontier_sns", [100, 15, 65]),
+        Weapon::LightBowgun => ("w05", "frontier_lbg", [100, 15, 70]),
         Weapon::DualBlades => ("w06", "frontier_db", [100, 15, 60]),
         Weapon::LongSword => ("w07", "frontier_ls", [100, 15, 60]),
         Weapon::Gunlance => ("w09", "frontier_gl", [100, 15, 85]),
@@ -279,7 +284,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
             };
             // 8173208A presents the inclusive last pose for one FZ tick.
             // GU 951A80 wraps on reaching the end; its boundary is exclusive.
-            let interpolate_loop = matches!(weapon, Weapon::Tonfa | Weapon::MagnetSpike)
+            let interpolate_loop = matches!(weapon, Weapon::Tonfa | Weapon::MagnetSpike | Weapon::LightBowgun | Weapon::Hammer)
                 || (weapon == Weapon::Gunlance && group == 4 && matches!(slot, 47 | 50));
             let hold_last = (weapon == Weapon::GreatSword && group == 4 && slot == 65)
                 || (weapon == Weapon::Gunlance && group == 4 && matches!(slot, 6 | 16 | 48 | 49))
@@ -353,9 +358,11 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
                         Weapon::DualBlades => dual_blades_equipment(&mut w, gu_slot, motion, frames)?,
                         Weapon::SwordShield => sword_shield_equipment(&mut w, gu_slot, motion)?,
                         Weapon::Gunlance => gunlance_equipment(&mut w, gu_slot, motion)?,
+                        Weapon::Hammer => hammer_equipment(&mut w, gu_slot, motion)?,
                         Weapon::GreatSword => equipment(&mut w, gu_slot, motion)?,
                         Weapon::SwitchAxe => switch_axe_equipment(&mut w, gu_slot, motion)?,
                         Weapon::LongSword => long_sword_equipment(&mut w, gu_slot, motion)?,
+                        Weapon::LightBowgun => light_bowgun_equipment(&mut w, gu_slot, motion)?,
                         kind if (kind, group, slot) == (Weapon::MagnetSpike, 0, 18)
                             || (kind, group, slot) == (Weapon::Tonfa, 2, 10) => {
                             // GU w07 slot 255. Keep all native equipment events and
@@ -463,6 +470,21 @@ fn magnet_spike_weapon_tracks(dat: &Path) -> Result<Vec<arc::Asset>> {
         });
     }
     Ok(assets)
+}
+
+// 819070E2 (weapon 5, hand 0, drawn). As in w06 LMT group zero, events
+// 1 / 3 / 2 attach to the right wrist, the left wrist and the back.
+fn light_bowgun_equipment(w: &mut Writer, slot: usize, clip: usize) -> Result<()> {
+    let runs: &[(u32, u32)] = match clip {
+        1002 => &[(4, 28), (1, 0)],
+        1003 | 1009 => &[(4, 0)],
+        1010 => &[(4, 22), (1, 0)],
+        1032 => &[(2, 58), (4, 0)],
+        1422 => &[(4, 26), (2, 0)],
+        1423 => &[(4, 24), (2, 0)],
+        _ => &[(2, 0)],
+    };
+    w.equipment_timeline(slot, &[1, 3, 2], runs)
 }
 
 // FZ 8120F906, sampled with the drawn flag set. Runs use durations, not end frames.
@@ -642,6 +664,18 @@ fn sword_shield_equipment(w: &mut Writer, slot: usize, motion: usize) -> Result<
     w.equipment_timeline(slot, &[3, 2], runs)
 }
 
+// 819070E2, w02 branch, verified at each handover with the weapon drawn.
+fn hammer_equipment(w: &mut Writer, slot: usize, clip: usize) -> Result<()> {
+    let runs: &[(u32, u32)] = match clip {
+        1002 => &[(4, 6), (2, 0)],
+        1003 => &[(2, 48), (4, 0)],
+        1009 => &[(2, 50), (4, 0)],
+        1032 => &[(2, 84), (4, 0)],
+        _ => &[(2, 0)],
+    };
+    w.equipment_timeline(slot, &[1, 3, 2], runs)
+}
+
 fn equipment(w: &mut Writer, slot: usize, motion: usize) -> Result<()> {
     // Frontier 819070E2, great-sword branch, at each integer motion frame.
     // Its grips 0/1/2 are GU events 1/3/2: right wrist, left wrist, back.
@@ -745,6 +779,8 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
     let weapon = word(data, 0x614)? + kind as usize * 8;
     let (states, magic) = match kind {
         Weapon::SwordShield => (53, b"FSNS"),
+        Weapon::Hammer => (57, b"FHMA"),
+        Weapon::LightBowgun => (66, b"FLBG"),
         Weapon::GreatSword => (74, b"FGSA"),
         Weapon::DualBlades => (89, b"FDBA"),
         Weapon::LongSword => (85, b"FLSA"),
@@ -822,6 +858,9 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
                 }
             }
         }
+    }
+    if matches!(kind, Weapon::LightBowgun | Weapon::Hammer) {
+        return Ok(out);
     }
     if kind == Weapon::Tonfa {
         // 81ECB76C reads the w11 fields in the shared hunter parameter block.
@@ -1061,6 +1100,34 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
     out.extend(b"FX08");
     out.extend(record);
     out.extend(capsule);
+    Ok(out)
+}
+
+/// 811DBAA6 and 811DB9A8 read separate branch, display and perfect-shot data.
+/// Preserve both 24-row tables, including their adjacent failure branches.
+pub fn light_bowgun_just(dat: &Path) -> Result<Vec<u8>> {
+    let data = pac::decode(read(&dat.join("mhfdat.bin"))?)?;
+    let mut out = Vec::with_capacity(2056);
+    let tables = word(&data, 0x66c)?;
+    for variant in 0..2 {
+        let start = word(&data, tables + 4 * variant)?;
+        let rows = data.get(start..start + 24 * 40).context("short w05 J branches")?;
+        for (group, clip) in [1401u16, 1405, 1408].into_iter().enumerate() {
+            for (index, request) in [75u16, 71, 79, 71, 71, 82, 71, 83].into_iter().enumerate() {
+                let row = &rows[(8 * group + index) * 40..];
+                ensure!(row[6..8] == clip.to_le_bytes() && row[22..24] == request.to_le_bytes(),
+                        "unexpected w05 J branch {group}:{index}");
+            }
+        }
+        out.extend_from_slice(rows);
+    }
+    let params = word(&data, 0x72c)?;
+    for row in [0, 1, 2, 137] {
+        let start = params + 32 * row;
+        out.extend_from_slice(data.get(start..start + 32).context("short w05 J parameters")?);
+    }
+    let scale = word(&data, 0x660)? + 0x90;
+    out.extend_from_slice(data.get(scale..scale + 8).context("short w05 shot modifiers")?);
     Ok(out)
 }
 
@@ -1316,6 +1383,40 @@ pub fn switch_axe_shapes(dat: &Path, output: &Path) -> Result<()> {
             hts.extend(&shape[28..40]);
             hts.extend([0; 4]);
             super::save(&output.join(format!("hit_{family}_{selector}.hts")), hts)?;
+        }
+    }
+    Ok(())
+}
+
+/// FZ PC mhfdat 0xd8. Independent HTS files avoid mutating the shared GU
+/// weapon template when the effective reach changes on a single contact.
+pub fn hammer_shapes(dat: &Path, output: &Path) -> Result<()> {
+    use mhgu_resource::hts::ShapeGroups;
+    let data = pac::decode(read(&dat.join("mhfdat.bin"))?)?;
+    let dir = word(&data, 0xd8)?;
+    for id in [3, 4, 26, 37] {
+        for (level, column) in [0, 3, 4].into_iter().enumerate() {
+            let at = word(&data, dir + 32 * id + column * 4)?;
+            let row = data.get(at..at + 42).context("short w02 shape")?;
+            ensure!(row[40..42] == [255, 255] && row[1] == 0 && row[2] <= 1, "unknown hammer shape");
+            let mut shape = [0u8; 48];
+            shape[0] = match row[0] {
+                0 | 127 => 255,
+                14 => BONES[12],
+                joint => anyhow::bail!("unknown hammer anchor {joint}"),
+            };
+            shape[4] = row[2];
+            shape[12..28].copy_from_slice(&row[12..28]);
+            shape[32..44].copy_from_slice(&row[28..40]);
+            if row[0] == 127 {
+                // 81DBF138 positions the ordinary ground impact ahead of
+                // the hunter. GU joint 255 is yaw-relative to the root.
+                for index in [24, 40] {
+                    shape[index..index + 4].copy_from_slice(&200f32.to_le_bytes());
+                }
+            }
+            let file = ShapeGroups::new(vec![vec![shape]]).encode()?;
+            super::save(&output.join(format!("hit_{id}_{level}.hts")), file)?;
         }
     }
     Ok(())

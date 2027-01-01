@@ -81,7 +81,8 @@ def source(elf, dat):
 
 
 def gu(args, reverse, flavor):
-    from verify_style import SAVE, character_save, load_registered_style
+    from verify_style import SAVE, load_registered_style
+    from verify_skills import selected_styles
 
     def load_style(g):
         g.inline_hooks |= {0x116D464}
@@ -158,7 +159,7 @@ def gu(args, reverse, flavor):
                     frame(extra, slot=slot)
             frame(0, drawn=0)
             frame(0, owner=peer)
-        g.files[SAVE] = character_save({1: 14})
+        g.files[SAVE] = selected_styles(g, {1: 14})
         select_character(g, 0)
         for slot in (0, 16, 30):
             frame(1 + sigil, slot=slot, tick=True)

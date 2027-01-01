@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from unicorn import arm_const as arm
 from azure_lance import arguments, symbols
 from azure_source import Machine, MEM, load_dat
-from verify_menu import BASE, ROOT, SITES, skills
+from verify_menu import BASE, ROOT, SITES, skills, active_sites
 from unittest.mock import patch
 from lion import write
 import kenshin
@@ -128,7 +128,7 @@ def live(args):
               flags=0, reverse=False, switched=False, native=False):
         with patch.object(skills, "boot", boot):
             g = skills.start(args.sdk, paired=args.plugin, reverse=reverse)
-        assert SITES <= set(g.hooks)
+        assert active_sites(g) <= set(g.hooks)
         for k in (535, 536):
             g.run(setter, k, int(on))
 

@@ -13,7 +13,7 @@
 
 [实现](dual.rs)复用 `2B76CC`、`17260C`、`176AD0` 和 `29BF34` 公共事件。GU `168960` 为两手分配不同的 +52 序号。按同一碰撞批次、动作、提交帧、HDP 起始帧和最终 +92 延迟识别同步两手，第一只手有效命中即结清这一段，另一只手晚接触也不重复。不同段各自计数。极型在提交后才回填延迟，例如状态 0 在帧 0 登记两手、在 10 和 14 帧分别生效，状态 84 的两手则都在 10 帧生效。切换秘传或人物时清理记录。
 
-在独立仓库根运行[专项回放](../../../tests/verify_hiden_dual.py)。
+在仓库根运行[专项回放](../../../tests/verify_hiden_dual.py)。
 
 ~~~powershell
 & $python -B -X utf8 plugins/forntier-skills/tests/verify_hiden_dual.py $sdk ../mhfz主文件.elf ../MHF/dat/mhfdat.bin

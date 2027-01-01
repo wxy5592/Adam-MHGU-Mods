@@ -95,7 +95,7 @@ impl State {
 }
 
 #[cfg(skill_fx)]
-unsafe fn fx(actor: u32, selector: u32) {
+pub(in crate::skills) unsafe fn fx(actor: u32, selector: u32) {
     type Play = unsafe extern "C" fn(u32, u32);
     unsafe {
         if let Some(play) = mhgu_sdk::service::find_on_game_thread::<Play>(

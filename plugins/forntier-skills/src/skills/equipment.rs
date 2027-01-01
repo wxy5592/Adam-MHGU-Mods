@@ -22,6 +22,15 @@ pub(super) unsafe fn blade(actor: u32) -> bool {
     }
 }
 
+pub(super) fn local_ranged() -> bool {
+    unsafe {
+        let manager = read::<u32>(forge::mem::text_addr(), 0x1885b58);
+        manager != 0
+            && read::<u8>(manager, 40028) == 0
+            && matches!(hunter::local().and_then(|actor| local_kind(actor)), Some(4 | 6 | 10))
+    }
+}
+
 pub(super) fn can_charge() -> bool {
     unsafe {
         let manager = read::<u32>(forge::mem::text_addr(), 0x1885b58);

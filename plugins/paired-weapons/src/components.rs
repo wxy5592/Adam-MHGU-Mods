@@ -57,6 +57,15 @@ extern "C" fn register(index: u32) {
         forge::log::prelude::warn!("weapon component {} unavailable", index);
         return;
     }
+    if index == component::DAY
+        && (owners[flavor::LBG_DAY as usize] != 0 || owners[flavor::HAMMER_DAY as usize] != 0)
+        && !modifier::install_light_day()
+    {
+        // Keep the eight previously registered weapon families usable.
+        owners[flavor::LBG_DAY as usize] = 0;
+        owners[flavor::HAMMER_DAY as usize] = 0;
+        forge::log::prelude::warn!("weapon-day: LBG collision scope unavailable");
+    }
     if index == TONFA {
         INVERT.with(|v| *v = policy.invert);
     }
@@ -75,6 +84,9 @@ extern "C" fn register(index: u32) {
 }
 
 pub extern "C" fn initialize() {
+    if !unsafe { sigils::STUN.publish() } {
+        forge::log::prelude::warn!("07: duplicate HammerStunV1");
+    }
     static HOST: component::Host = component::Host(register);
     if !unsafe { component::provide(&HOST) } {
         forge::log::prelude::warn!("duplicate Adam weapon host");

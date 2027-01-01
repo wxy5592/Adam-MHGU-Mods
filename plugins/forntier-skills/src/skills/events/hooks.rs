@@ -2,9 +2,15 @@
 //! Earlier words check the surrounding branch without patching it.
 use super::{Source, guard, ailment, blade, contact, hunter, player, stats};
 use core::ffi::c_void;
+use mhgu_sdk::combat::hit::extensions::{self, Subscriber};
 
 unsafe extern "C" {
     fn skills_bow_charge();
+    fn skills_bow_snapshot();
+    static mut skills_bow_charge_resume: *const c_void;
+    static mut skills_bow_snapshot_resume: *const c_void;
+    fn skills_spirit_change();
+    static mut skills_spirit_resume: *const c_void;
     fn skills_bow_coating();
     static mut skills_bow_coating_resume: *const c_void;
     fn skills_melody_threshold();
@@ -15,8 +21,12 @@ unsafe extern "C" {
     static mut skills_angle_resume: *const c_void;
     static mut skills_wyvern_resume: *const c_void;
     fn skills_resistance();
+    fn skills_ammo_load();
+    static mut skills_ammo_load_resume: *const c_void;
     fn skills_threshold();
     fn skills_stamina();
+    fn skills_stamina_hud();
+    static mut skills_stamina_hud_resume: *const c_void;
     fn skills_slash();
     fn skills_great_charge();
     static mut skills_great_charge_resume: *const c_void;
@@ -48,7 +58,70 @@ struct Hook {
     resume: *mut *const c_void,
 }
 
-pub(super) unsafe fn install() -> u64 {
+// These two queries must see the original caller. The gear plugin can
+// change LR and the live register set, or return without calling GU.
+// Preflight in place, then verify the final owner after all Forge inits.
+fn lookup() -> Hook {
+    Hook {
+        source: Source::Resistance,
+        site: 0x2864c4,
+        signature: &[0xe30123c4, 0xe7900002],
+        entry: skills_resistance as *const _,
+        resume: &raw mut hunter::RESISTANCE,
+    }
+}
+
+fn element() -> Hook {
+    Hook {
+        source: Source::ElementRow,
+        site: 0x173944,
+        signature: &[0xe1a00002, 0xe12fff1e],
+        entry: ailment::skills_element as *const _,
+        resume: &raw mut ailment::ELEMENT,
+    }
+}
+
+impl Hook {
+    unsafe fn check(&self, base: u32) -> bool {
+        let len = self.signature.len();
+        let start = base + self.site - (len as u32 - 2) * 4;
+        let words = unsafe { core::slice::from_raw_parts(start as *const u32, len) };
+        if words == self.signature || super::monster_compat::verified(self.site, words) {
+            return true;
+        }
+        forge::log::prelude::warn!("skills: GU event signature mismatch at {:x}", self.site);
+        false
+    }
+
+    unsafe fn attach(&self, base: u32) -> bool {
+        unsafe {
+            forge::sys::hook::forge_hook_create(
+                (base + self.site) as *const _,
+                self.entry,
+                self.resume,
+            );
+            if self.resume.read().is_null() {
+                forge::log::prelude::warn!("skills: GU event hook failed at {:x}", self.site);
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub(super) unsafe fn finish(pending: u64) -> u64 {
+    let base = forge::mem::text_addr();
+    let mut ready = 0;
+    for hook in [lookup(), element()] {
+        let bit = hook.source.bit();
+        if pending & bit != 0 && unsafe { hook.check(base) && hook.attach(base) } {
+            ready |= bit;
+        }
+    }
+    ready
+}
+
+pub(super) unsafe fn install() -> (u64, u64) {
     let sites = [
         Hook {
             source: Source::Contact,
@@ -110,12 +183,13 @@ pub(super) unsafe fn install() -> u64 {
         },
         // GU skill lookup. The trampoline continues at 2864CC, before the
         // add r0,#4 and tail branch to E0DA0. Keep 2864D4 (food) untouched.
+        lookup(),
         Hook {
-            source: Source::Resistance,
-            site: 0x2864c4,
-            signature: &[0xe30123c4, 0xe7900002],
-            entry: skills_resistance as *const _,
-            resume: &raw mut hunter::RESISTANCE,
+            source: Source::AmmoLoad,
+            site: 0x2ad4f4,
+            signature: &[0xe3a02dae, 0xe7b02002],
+            entry: skills_ammo_load as *const _,
+            resume: &raw mut skills_ammo_load_resume,
         },
         Hook {
             source: Source::Adept,
@@ -234,15 +308,7 @@ pub(super) unsafe fn install() -> u64 {
             entry: skills_threshold as *const _,
             resume: &raw mut hunter::THRESHOLD,
         },
-        // GU's complete two-word elemental hitzone accessor. The hook
-        // implements the identity return itself when no adjustment applies.
-        Hook {
-            source: Source::ElementRow,
-            site: 0x173944,
-            signature: &[0xe1a00002, 0xe12fff1e],
-            entry: ailment::skills_element as *const _,
-            resume: &raw mut ailment::ELEMENT,
-        },
+        element(),
         // Native gate, policy and command 77 have already run. Intercept
         // only the remaining recoil/cost path, before virtual +1424.
         Hook {
@@ -258,6 +324,32 @@ pub(super) unsafe fn install() -> u64 {
             signature: &[0xe1a00004, 0xe8bd8830, 0xe92d4830, 0xed2d8b02],
             entry: skills_stamina as *const _,
             resume: &raw mut skills_stamina_resume,
+        },
+        // 62DDE4 has already queried Dash via 2A3DC4. Only change the HUD
+        // decision. The trampoline replays mov r1,#1 and cmp r0,#0 for BNE.
+        Hook {
+            source: Source::StaminaHud,
+            site: 0x62df30,
+            signature: &[0xe1a00005, 0xe1c670b0, 0xebf1d7a4, 0xe3a01001, 0xe3500000],
+            entry: skills_stamina_hud as *const _,
+            resume: &raw mut skills_stamina_hud_resume,
+        },
+        // GU 2A5C2C: push {r4,r5,fp,lr}, mov r5,r1. Signed cap delta in r1.
+        Hook {
+            source: Source::StaminaCap,
+            site: 0x2a5c2c,
+            signature: &[0xe92d4830, 0xe1a05001],
+            entry: hunter::stamina_cap as *const _,
+            resume: &raw mut hunter::STAMINA_CAP,
+        },
+        // Vtable +1284 inlines its own cap loss, bypassing 2A5C2C.
+        // GU 2A59E0: push {r4-r6,lr}, vpush {d8-d9}.
+        Hook {
+            source: Source::Hunger,
+            site: 0x2a59e0,
+            signature: &[0xe92d4070, 0xed2d8b04],
+            entry: hunter::hunger as *const _,
+            resume: &raw mut hunter::HUNGER,
         },
         Hook {
             source: Source::GuardAngle,
@@ -310,10 +402,12 @@ pub(super) unsafe fn install() -> u64 {
         },
         Hook {
             source: Source::SpiritLoss,
-            site: 0x2a309c,
-            signature: &[0xe92d4070, 0xe1a04000],
-            entry: hunter::spirit_change as *const _,
-            resume: &raw mut hunter::SPIRIT_CHANGE,
+            // Enter only after the native prologue and its movw r0,#5060.
+            // A water controller may already own the two entry words.
+            site: 0x2a30a8,
+            signature: &[0xe30103c4, 0xe1a05001, 0xe1a06004],
+            entry: skills_spirit_change as *const _,
+            resume: &raw mut skills_spirit_resume,
         },
         Hook {
             source: Source::LanceStep,
@@ -324,10 +418,18 @@ pub(super) unsafe fn install() -> u64 {
         },
         Hook {
             source: Source::BowCharge,
-            site: 0x11b88cc,
-            signature: &[0xe92d4830, 0xed2d8b02],
+            // Ordinary arc after the first and second virtual charge queries.
+            site: 0x11b4e48,
+            signature: &[0xe1a00004, 0xe12fff31, 0xe1a08000, 0xe3a00024],
             entry: skills_bow_charge as *const _,
-            resume: &raw mut super::bow::CHARGE,
+            resume: &raw mut skills_bow_charge_resume,
+        },
+        Hook {
+            source: Source::BowSnapshot,
+            site: 0x11b4ec4,
+            signature: &[0xe1a00004, 0xe12fff31, 0xe5c50011, 0xe5c57012],
+            entry: skills_bow_snapshot as *const _,
+            resume: &raw mut skills_bow_snapshot_resume,
         },
         Hook {
             source: Source::BowCoating,
@@ -348,17 +450,26 @@ pub(super) unsafe fn install() -> u64 {
     ];
     let base = forge::mem::text_addr();
     let requested = super::requested(u64::MAX);
+    // Each service replaces exactly one legacy site. A refused claim must
+    // disable its source, never install an overlapping fallback detour.
+    let mut managed = 0;
+    if requested & Source::Contact.bit() != 0 && extensions::resolver_available() {
+        managed |= Source::Contact.bit();
+    }
+    if requested & Source::PhysicalRow.bit() != 0 && extensions::available() {
+        managed |= Source::PhysicalRow.bit();
+    }
     let mut valid = 0;
     for hook in &sites {
         if requested & hook.source.bit() == 0 {
             continue;
         }
-        let len = hook.signature.len();
-        let start = base + hook.site - (len as u32 - 2) * 4;
-        if unsafe { core::slice::from_raw_parts(start as *const u32, len) } == hook.signature {
+        if managed & hook.source.bit() != 0 {
             valid |= hook.source.bit();
-        } else {
-            forge::log::prelude::warn!("skills: GU event signature mismatch at {:x}", hook.site);
+            continue;
+        }
+        if unsafe { hook.check(base) } {
+            valid |= hook.source.bit();
         }
     }
 
@@ -374,36 +485,63 @@ pub(super) unsafe fn install() -> u64 {
         }
     }
     let mut needed = super::requested(valid);
+    let mut pending = 0;
     for hook in sites {
         let bit = hook.source.bit();
         if needed & bit == 0 {
             continue;
         }
-        unsafe {
-            forge::sys::hook::forge_hook_create(
-                (base + hook.site) as *const _,
-                hook.entry,
-                hook.resume,
-            );
-            if hook.resume.read().is_null() {
-                forge::log::prelude::warn!("skills: GU event hook failed at {:x}", hook.site);
+        if managed & bit != 0 {
+            let registered = match hook.source {
+                Source::Contact => unsafe {
+                    extensions::claim_resolver(contact::hunter_hit).is_some_and(|original| {
+                        contact::RESUME = original as *const c_void;
+                        true
+                    })
+                },
+                Source::PhysicalRow => extensions::subscribe(&Subscriber {
+                    id: u32::from_le_bytes(*b"FSK1"),
+                    priority: 200,
+                    physical: Some(ailment::physical),
+                    ..Subscriber::default()
+                }),
+                _ => false,
+            };
+            if registered {
+                ready |= bit;
+            } else {
+                forge::log::prelude::warn!("skills: SDK refused event for {:x}", hook.site);
                 valid &= !bit;
                 needed = super::requested(valid);
-            } else {
-                ready |= bit;
             }
+            continue;
+        }
+        if matches!(hook.source, Source::Resistance | Source::ElementRow) && !crate::jewel_only() {
+            pending |= bit;
+            continue;
+        }
+        if unsafe { hook.attach(base) } {
+            ready |= bit;
+        } else {
+            valid &= !bit;
+            needed = super::requested(valid);
         }
         trace!("event hook site={:x} ready={}", hook.site, ready & bit != 0);
     }
     // The weapon host can own the same trampoline. An unavailable travel
     // service only drops the optional positional effect, never the E494 timer.
     let travel = Source::DrawnTravel.bit();
-    if super::requested(ready | travel) & travel != 0 {
+    if super::requested(ready | pending | travel) & travel != 0 {
         if unsafe { mhfz_sdk::flavor::travel::subscribe(Some(super::rates::drawn_travel), None) } {
+            static WALK: mhfz_sdk::flavor::hammer::Movement =
+                mhfz_sdk::flavor::hammer::Movement(super::rates::hammer_walk);
+            if !unsafe { WALK.publish() } {
+                forge::log::prelude::warn!("skills: duplicate HammerTravelV1");
+            }
             ready |= travel;
         } else {
             forge::log::prelude::warn!("skills: shared travel unavailable at 281F00");
         }
     }
-    ready
+    (ready, pending & needed)
 }

@@ -15,7 +15,7 @@ PLUGINS = ROOT.parent
 REPO = PLUGINS.parent
 sys.path[:0] = [str(ROOT / "tests"), str(REPO / "tools"), str(PLUGINS / "great-sword-extreme/tests"),
                 str(PLUGINS / "sword-shield-extreme/tests")]
-from azure_sdk import use_sdk
+from azure_sdk import selected_styles, use_sdk
 import verify_style as style
 from verify_flavor import load_flavor
 from verify_assets import Machine
@@ -64,7 +64,7 @@ class Combat:
         name, vt, bit = {0: ("great-sword-extreme", 0x1749A88, 518),
                          7: ("long-sword-extreme", 0x174CF64, 521)}[weapon]
         nx = PLUGINS / name / "dist" / name / "romfs/nativeNX"
-        config = style.character_save({} if native else {weapon: style.STYLE_IDS[name]})
+        config = selected_styles({} if native else {weapon: style.STYLE_IDS[name]})
         entries = {0x1696FC, 0x16C0C0, 0x1FFFF4, 0x2B76CC, 0x281EF8, 0x17885C, 0x178030}
         with patch.object(style.Game, "grid_hooks", style.Game.grid_hooks | entries):
             g = self.g = style.boot((REPO / "mhgu/main.elf").read_bytes(), config, ("registry",))

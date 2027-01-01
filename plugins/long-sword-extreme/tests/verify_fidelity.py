@@ -5,14 +5,14 @@ import struct
 from pathlib import Path
 
 from unicorn import arm_const as arm
-from verify_style import BLOCK, CHANGE_ACTION, api_for
+from verify_style import BLOCK, CHANGE_ACTION
+import hit_lifecycle as hits_api
 
 ROLL_ATTACKS = ((0, 0), (2, 20))  # GU weapon command and Frontier destination.
 
 
 def replay(g, actor, descriptor, set_action, allow_transition):
     controller = g.style_update(descriptor)
-    registry = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     inputs = g.alloc(40)
     motions = []
 
@@ -299,6 +299,63 @@ def replay(g, actor, descriptor, set_action, allow_transition):
             yaw,
             g.half(actor + 4076),
         )
+    # GU 29B8E8 runs the hunter's turn update after the action dispatcher.
+    # 283090 resets the turn speed and mode but leaves the previous target.
+    turn = g.get(g.get(actor) + 844)
+    assert turn == 0x2807A0
+
+    def check_facing(state, expected):
+        g.put(actor + 5284, 22)
+        g.put(actor + 5288, 0)
+        g.run(turn, actor)
+        body, target = g.get(actor + 4076), g.get(actor + 5280)
+        assert body == target == expected, (state, hex(body), hex(target), hex(expected))
+
+    for fixed, strength in ((0, 0), (1, 0), (0, 49), (1, 49)):
+        begin(0)
+        g.put(actor + 9536, fixed)
+        facing = 0x7310
+        g.put(actor + 4076, facing)
+        for source in (0, 24, 24):
+            assert tick(44, weapon=4, strength=0) == source
+            for frame, state in ((80, 47), (30, 49)):
+                g.put(actor + 5280, 0x1250)
+                assert tick(frame, 0x4000, strength=strength) == state
+                check_facing(state, facing)
+            assert tick(10, weapon=1, strength=0) == 49
+            g.put(actor + 5280, 0x1250)
+            assert tick(70, -0x4000, strength=strength) == 20
+            check_facing(20, facing)
+            put_float(actor + 1284, 24)
+            assert tick(24, strength=0) == 20 and motions[-1][0] == 1407
+            put_float(actor + 1284, 138)
+            assert tick(32, weapon=1, strength=0) == 20
+            g.put(actor + 5280, 0x1250)
+            assert tick(42, 0x4000, strength=strength) == 24
+            check_facing(24, facing)
+            put_float(actor + 1284, 30)
+            assert tick(30, strength=0) == 24 and motions[-1][0] == 1402
+            put_float(actor + 1284, 162)
+    # A directed press selects the quick thrust. A rejected change must not
+    # touch either yaw. On retry, use the live stick and body, not the old target.
+    for fixed, strength, expected in ((0, 0, 0x8000), (0, 120, 0x9000), (1, 120, 0x7000)):
+        begin(0)
+        g.put(actor + 9536, fixed)
+        g.put(actor + 4076, 0x8000)
+        assert tick(44, 0x4000, weapon=4) == 0
+        allow_transition(False)
+        assert tick(80, 0x4000) == 0
+        assert (g.get(actor + 4076), g.get(actor + 5280)) == (0x8000, 0)
+        allow_transition(True)
+        assert tick(82, 0x4000, strength=strength) == 4
+        check_facing(4, expected)
+        assert tick(28, weapon=1, strength=0) == 4
+        g.put(actor + 5280, 0)
+        assert tick(38, strength=0) == 20
+        check_facing(20, expected)
+    g.put(actor + 9536, 0)
+    print("GU LS: neutral slash/thrust loops, directed turns and rejected transitions passed")
+
     begin(47)
     for frame in range(2, 32, 2):
         state = tick(frame, held=0 if frame == 10 else 0x100)
@@ -471,8 +528,10 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     # the 8-frame follow-up gate opens, then transitions directly to 79/80.
     out = g.alloc(16)
     g.put(actor + 5068, 1)
-    for owner, expected in ((0xFFFF, 79), (123, 80)):
+
+    def parry(owner):
         begin(78)
+        g.cpu.mem_write(actor + 5188, bytes(8))
         tick(2)
         g.put(actor + 9488, 16)
         assert g.run(g.get(descriptor + 60), actor, out) == 3
@@ -483,9 +542,29 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         g.put(damage, 35)
         assert g.run(0x2F0670, actor, 0, damage, absorbed) == 1
         assert g.get(damage) == 0
-        for elapsed in (2, 4, 6, 8):
-            dst = tick(elapsed)
-            assert dst == (78 if elapsed < 8 else expected), (elapsed, dst)
+        assert tick(2) == 78
+        assert tick(4) == 78
+
+    for owner, success in ((0xFFFF, 79), (123, 80)):
+        for key, command, counter, facing in ((0x20, 1, 77, 0xC000), (0x100, 4, 81, 0xF000)):
+            # The tap resolves exactly when the success clip starts. Release it
+            # immediately and steer only at the authored execution frame.
+            parry(owner)
+            assert mapped(6, key, 0) == 78 and not g.get(actor + 5156) & command
+            assert mapped(8, 0, key) == success and g.get(actor + 5156) & command
+            assert tick(19, strength=0) == success
+            assert tick(20, 0x4000) == counter
+            assert g.half(actor + 4076) == facing
+        # An early X belongs to the stance. Neither form of X+A on the
+        # transition may turn a simultaneous single-button bit into a counter.
+        for weapon, combo in ((0, 0), (1 | 2, 0), (4, 0x400)):
+            parry(owner)
+            assert tick(6, weapon=1) == 78
+            g.put(actor + 5188, combo)
+            assert tick(8, weapon=weapon) == success
+            g.put(actor + 5188, 0)
+            assert tick(20) == success
+    print("GU LS: one-tick X/A taps at parry success, live counter direction and chord rejection passed")
 
     # Exercise the real registry binding for the native drawn roll table.
     stock, entries, terrain, attack, climb, slash = (g.alloc(n) for n in (24, 8, 24, 24, 124, 124))
@@ -521,7 +600,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         # Match 168960's copy of the equipped w07 HDP row 1 into the hit.
         g.cpu.mem_write(actor + 12320 + 87, bytes([26]))
         return 1
-    stub(g.get(registry + 8), submit)
+    stub(hits_api.submit(g), submit)
     for frame, expected in ((59, [(40, 0, 7)]), (66, [])):
         begin(0)
         count = len(submits)
@@ -577,7 +656,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
 
     # Keep the real registry submission and deflection service in this replay.
     # The multiplayer fixture separately runs the original attack constructor.
-    submit_attack = g.get(registry + 8)
+    submit_attack = hits_api.submit(g)
     g.cpu.hook_del(g.traps.pop(submit_attack))
     g.put(actor + 12700, shape)
     hdp = g.alloc(56)

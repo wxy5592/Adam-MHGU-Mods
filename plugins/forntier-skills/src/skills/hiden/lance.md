@@ -21,7 +21,7 @@
 
 ## 验证
 
-按本机环境设置变量，重建[技能资源与战斗包](../../../README.md#构建与验证)后，从独立仓库根运行[专项回放](../../../tests/verify_hiden_lance.py)。
+按本机环境设置变量，重建[技能资源与战斗包](../../../README.md#构建与验证)后，从仓库根运行[专项回放](../../../tests/verify_hiden_lance.py)。
 
 ```powershell
 & $python -B -X utf8 plugins/forntier-skills/tests/verify_hiden_lance.py $sdk "$root/mhfz主文件.elf" "$env:MHFZ_DAT/mhfdat.bin"

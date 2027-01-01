@@ -9,7 +9,7 @@ const ROUTES: &[u8; 16] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/target/skills-fx/routes.bin"
 ));
-static BANK: Bank = Bank::new(cr"effect\frontier_lion\particles", ROUTES);
+pub(in crate::skills) static BANK: Bank = Bank::new_async(cr"effect\frontier_lion\particles", ROUTES);
 
 // Called on the game thread after the gauge update. GU owns each finite
 // emission and follows the parent until the converted layers expire.

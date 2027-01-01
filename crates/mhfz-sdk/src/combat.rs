@@ -1,5 +1,55 @@
 //! Frontier attack, guard and evade timing on GU's motion clock.
 
+/// Optional game-thread queries between the gunlance controller and combat component.
+/// Only the provider interprets its state. Older or missing providers return neutral values.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod gunlance {
+    use mhgu_sdk::service;
+
+    #[repr(C)]
+    pub struct Ignition(pub unsafe extern "C" fn(u32) -> bool);
+    #[repr(C)]
+    pub struct Flame(pub unsafe extern "C" fn(u32) -> u32);
+
+    const LOCK: &core::ffi::CStr = c"adam::GunlanceIgnitionV1";
+    const GLI1: u32 = u32::from_le_bytes(*b"GLI1");
+    const RANK: &core::ffi::CStr = c"adam::FlameV1";
+    const FLM1: u32 = u32::from_le_bytes(*b"FLM1");
+
+    /// # Safety
+    /// Publish once during Forge initialization from the permanent controller.
+    pub unsafe fn publish_ignition(api: &'static Ignition) -> bool {
+        unsafe { service::publish(LOCK, GLI1, api) }
+    }
+
+    /// # Safety
+    /// Publish once during Forge initialization from the permanent combat component.
+    pub unsafe fn publish_flame(api: &'static Flame) -> bool {
+        unsafe { service::publish(RANK, FLM1, api) }
+    }
+
+    /// # Safety
+    /// Pass a live hunter on the game thread.
+    pub unsafe fn locked(actor: u32) -> bool {
+        unsafe {
+            service::find_on_game_thread::<Ignition>(LOCK, GLI1)
+                .is_some_and(|api| (api.0)(actor))
+        }
+    }
+
+    /// E472/E473 selection including peer state. Unknown ranks grant nothing.
+    /// # Safety
+    /// Pass a live hunter on the game thread.
+    pub unsafe fn flame(actor: u32) -> u32 {
+        unsafe {
+            service::find_on_game_thread::<Flame>(RANK, FLM1)
+                .map(|api| (api.0)(actor))
+                .filter(|&rank| rank <= 2)
+                .unwrap_or(0)
+        }
+    }
+}
+
 /// In 81744DA0, precise guard grants four 30 Hz ticks at contact.
 pub const PRECISE_GUARD_IMPACT: f32 = 8.;
 

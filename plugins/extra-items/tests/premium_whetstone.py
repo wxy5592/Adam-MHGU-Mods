@@ -211,7 +211,7 @@ half(pouch + 30, 56)
 half(pouch + 32, 3)
 for cheat in (False, True):
     if cheat:
-        # Installed added.txt writes this instruction after our two-word site.
+        # Installed added.txt writes this instruction before the secondary speed check.
         g.put(0x2d6708, 0xe3a00001)
         g.cpu.ctl_remove_cache(0x2d6700, 0x2d6714)
     for item in (56, ID):
@@ -236,7 +236,7 @@ print("PASS GU56 vs F4750 with and without 2D6708 cheat, last stone, empty pouch
 assert g.next < 0x7000000
 g = setup({SAVE: g.files[SAVE]})
 load(g, bytes(9200))
-assert g.run(0x199048, g.box, ID) == 0
+assert g.run(0x199048, g.box, ID) == 10000
 assert stream(g) == bytes(9200)
 save(g)
 g = setup({SAVE: g.files[SAVE]})
@@ -244,4 +244,4 @@ scan(g)
 load(g, bytes(9200))
 assert g.run(0x199048, g.box, ID) == 10000
 assert g.run(0x199048, g.box, BALL) == 1
-print("PASS hidden inventory, IV01 save without definition and restore with all rows")
+print("PASS placeholder inventory, SDK JSON save without definition and restore with all rows")

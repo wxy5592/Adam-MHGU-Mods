@@ -104,18 +104,28 @@ fn load(index: usize) {
 }
 
 // Freeze v1.12 slots 0..2. Further two-bit preferences grow downwards.
+// Reserve 402..405 below the original hiden fields. No old offsets move.
+pub(crate) const VAMPIRE_FIELDS: usize = HIDEN_FIELDS - 4;
+pub(crate) const AMMO_FIELDS: usize = VAMPIRE_FIELDS - 4;
+pub(crate) const STEADY_FIELDS: usize = AMMO_FIELDS - 2;
 const MODE: usize = SAVE_WORDS * 32 - 11;
 pub(crate) const PREF_START: usize = MODE - (256 - 3) * 2;
 const _: () = assert!(507 <= PREF_START);
-const NUMBERS: [u16; 3] = [518, 525, 522];
+const NUMBERS: [u16; 4] = [518, 525, 522, 480];
 
 #[derive(Clone, Copy)]
 enum Setting {
     Skill(&'static MenuEntry),
+    #[cfg(feature = "direct-test")]
+    Direct(&'static MenuEntry),
     Boost(u8),
     Mode,
     Peer(usize),
     Numbers(usize),
+}
+
+pub(crate) fn selected_rank(row: &MenuEntry) -> u32 {
+    slot().map_or(0, |i| level(i, row))
 }
 
 pub(crate) fn boost(z: u8) -> u32 {
@@ -123,6 +133,8 @@ pub(crate) fn boost(z: u8) -> u32 {
 }
 fn boost_labels(z: u8) -> &'static [&'static CStr] {
     match z {
+        3 => &[c"关", c"巧击强化+1", c"巧击强化+2"],
+        21 => &[c"关", c"巧流强化"],
         5 => &[c"关", c"缠雷强化+1", c"缠雷强化+2"],
         7 => &[c"关", c"耳栓强化+1", c"耳栓强化+2", c"耳栓强化+3"],
         8 => &[
@@ -136,9 +148,14 @@ fn boost_labels(z: u8) -> &'static [&'static CStr] {
         10 => &[c"关", c"耐毒强化+1", c"耐毒强化+2"],
         11 => &[c"关", c"耐麻痹强化+1", c"耐麻痹强化+2"],
         12 => &[c"关", c"耐睡眠强化+1", c"耐睡眠强化+2"],
+        23 => &[c"关", c"雌伏强化"],
         24 => &[c"关", c"喝强化"],
+        25 => &[c"关", c"幕无强化"],
         26 => &[c"关", c"猛进强化"],
+        16 => &[c"关", c"弹丸节约术强化+1", c"弹丸节约术强化+2"],
+        13 => &[c"关", c"吸血强化+1", c"吸血强化+2"],
         14 => &[c"关", c"剧物强化"],
+        18 => &[c"关", c"适应击强化+1", c"适应击强化+2"],
         19 => &[c"关", c"鼓舞强化+1", c"鼓舞强化+2"],
         17 => &[c"关", c"防御性能强化+1", c"防御性能强化+2"],
         20 => &[c"关", c"反射强化+1", c"反射强化+2", c"反射强化+3"],
@@ -148,10 +165,14 @@ fn boost_labels(z: u8) -> &'static [&'static CStr] {
 impl Setting {
     fn field(self) -> (usize, u32) {
         match self {
+            #[cfg(feature = "direct-test")]
+            Self::Direct(_) => unreachable!("test switches have no FSK1 field"),
             Self::Skill(row) => (row.bit, 1),
             Self::Mode => (MODE, 2),
             Self::Boost(z) => (
                 match z {
+                    3 => 450,
+                    21 => 458,
                     5 => 480,
                     7 => 482,
                     8 => 484,
@@ -159,17 +180,22 @@ impl Setting {
                     10 => 489,
                     11 => 491,
                     12 => 493,
+                    16 => AMMO_FIELDS + 2,
+                    13 => VAMPIRE_FIELDS + 2,
                     14 => 495,
                     20 => 496,
                     26 => 498,
+                    23 => 476,
                     24 => 499,
+                    25 => 477,
                     17 => 502,
+                    18 => 474,
                     19 => 505,
                     _ => unreachable!(),
                 },
                 match z {
                     8 => 3,
-                    14 | 24 | 26 => 1,
+                    14 | 21 | 23..=26 => 1,
                     _ => 2,
                 },
             ),
@@ -181,10 +207,15 @@ impl Setting {
                 },
                 2,
             ),
+            Self::Numbers(3) => (459, 1),
             Self::Numbers(i) => (MODE + 8 + i, 1),
         }
     }
     fn read(self, slot: usize) -> u32 {
+        #[cfg(feature = "direct-test")]
+        if let Self::Direct(row) = self {
+            return u32::from(crate::skills::direct::selected(slot, row));
+        }
         if let Self::Skill(row) = self {
             return level(slot, row);
         }
@@ -235,6 +266,10 @@ pub(crate) fn show_peer(effect: u16) -> bool {
 }
 
 fn confirm(index: usize, setting: Setting, selected: u32) -> bool {
+    #[cfg(feature = "direct-test")]
+    if let Setting::Direct(row) = setting {
+        return crate::skills::direct::set(index, row, selected);
+    }
     if CHOICES.with(|slots| slots[index].is_none()) {
         load(index);
     }
@@ -282,9 +317,31 @@ fn confirm(index: usize, setting: Setting, selected: u32) -> bool {
     let before =
         matches!(setting, Setting::Skill(_) | Setting::Boost(_)).then(crate::skills::active_states);
     CHOICES.with(|slots| slots[index] = Some(value));
+    #[cfg(skill_fx)]
+    if matches!(setting, Setting::Mode | Setting::Peer(_)) {
+        crate::skills::preload::invalidate();
+    }
     if let Some(before) = before {
+        if matches!(setting, Setting::Boost(3)) {
+            crate::skills::kougeki::changed();
+        }
+        if matches!(setting, Setting::Boost(21)) {
+            crate::skills::kouryu::changed();
+        }
+        if matches!(setting, Setting::Boost(16) | Setting::Skill(MenuEntry { effect_id: 454, .. })) {
+            crate::skills::ammo_save::reset();
+        }
+        if matches!(setting, Setting::Boost(13) | Setting::Skill(MenuEntry { effect_id: 461, .. })) {
+            crate::skills::vampire::changed();
+        }
         if matches!(setting, Setting::Boost(14)) {
             crate::skills::refresh_status();
+        }
+        if matches!(setting, Setting::Boost(23)) {
+            crate::skills::shifuku::changed();
+        }
+        if matches!(setting, Setting::Boost(25)) {
+            crate::skills::makunashi::changed();
         }
         if matches!(setting, Setting::Boost(24)) {
             crate::skills::katsu::changed();

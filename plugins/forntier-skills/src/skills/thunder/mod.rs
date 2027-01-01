@@ -143,8 +143,22 @@ struct Run {
     window: Window,
     frames: f32,
     position: Option<[f32; 3]>,
+    #[cfg(damage_trace)]
+    travel_requests: u32,
+    #[cfg(damage_trace)]
+    distance_xz: f32,
 }
 static RUN: Shared<Option<Run>> = Shared::new(None);
+
+#[cfg(feature = "direct-test")]
+pub(super) fn running() -> bool {
+    RUN.with(|s| s.is_some())
+}
+
+#[cfg(feature = "direct-test")]
+pub(super) fn reset() {
+    changed();
+}
 
 fn changed() {
     RUN.with(|s| *s = None);
@@ -210,6 +224,7 @@ unsafe fn pass(manager: u32) -> bool {
         let area = hunter::area(actor);
         let pos = movement::position(actor);
         let (group, slot) = action::current(actor);
+        let direct = super::direct::active(MENU.effect_id);
         let (before, active, rise, pulse) = RUN.with(|state| {
             let before = state.as_ref().is_some_and(|s| s.gauge.left > 0);
             if state.as_ref().is_none_or(|s| s.owner != owner) {
@@ -220,6 +235,10 @@ unsafe fn pass(manager: u32) -> bool {
                     window: Default::default(),
                     frames: 0.,
                     position: None,
+                    #[cfg(damage_trace)]
+                    travel_requests: 0,
+                    #[cfg(damage_trace)]
+                    distance_xz: 0.,
                 });
             }
             let s = state.as_mut().unwrap();
@@ -254,7 +273,30 @@ unsafe fn pass(manager: u32) -> bool {
                     let [x, y, z] = [pos[0] - prev[0], pos[1] - prev[1], pos[2] - prev[2]];
                     let d = libm::sqrtf(x * x + y * y + z * z);
                     if d <= 1000. * (dt * 0.5).max(1.) {
+                        #[cfg(damage_trace)]
+                        if s.gauge.left != 0 {
+                            s.distance_xz += libm::sqrtf(x * x + z * z);
+                        }
                         s.gauge.add(d as u32);
+                    }
+                }
+                #[cfg(damage_trace)]
+                if s.gauge.left % 30 == 1 {
+                    // Query count and real travel are separate: a later game
+                    // pass can constrain the extra step, e.g. at a wall.
+                    trace!(
+                        "thunder move w={} action={group}:{slot} drawn={} trv={} requests={} xz={} ticks={}",
+                        owner.raw, action::weapon_drawn(actor), Source::DrawnTravel.ready(),
+                        s.travel_requests, s.distance_xz as u32, s.gauge.left
+                    );
+                    s.travel_requests = 0;
+                    s.distance_xz = 0.;
+                }
+                if direct {
+                    s.gauge.points = LIMIT;
+                    // Preserve the four-tick pulse across expiry without a second rise.
+                    if s.gauge.left == 1 {
+                        s.gauge.left += 4;
                     }
                 }
                 rise |= tick(&mut s.gauge);
@@ -297,9 +339,16 @@ unsafe fn apply(event: Event<'_>) {
             // Vita 81814D5C -> 817CC7F2, PC C7A204 +0. No E452 rate change.
             Event::DrawnTravel { actor, bonus } => {
                 if let Some(owner) = active_owner(actor)
-                    && mhfz_sdk::flavor::travel::motion(actor, owner.raw).is_some()
+                    && (mhfz_sdk::flavor::travel::motion(actor, owner.raw).is_some()
+                        || owner.raw == 2 && super::events::rates::custom_charge(actor))
                 {
                     bonus.request(0.5);
+                    #[cfg(damage_trace)]
+                    RUN.with(|state| {
+                        if let Some(s) = state {
+                            s.travel_requests += 1;
+                        }
+                    });
                 }
             }
             Event::CollisionStart { manager } => {

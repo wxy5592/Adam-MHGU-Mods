@@ -3,7 +3,7 @@
 extern crate alloc;
 use crate::skills::events::Source;
 use alloc::vec::Vec;
-pub(super) use display::intercept;
+pub(in crate::skills) use display::intercept;
 use mhgu_sdk::{
     combat::collision::hurt::{HurtScene, MonsterSpawn},
     geometry::Angle,
@@ -264,6 +264,32 @@ struct Pending {
     amount: u16,
     jewel: Option<Owner>,
     needs_reflect: bool,
+    kouryu: Option<Owner>,
+}
+
+static EVASION: Shared<Vec<Pending>> = Shared::new(Vec::new());
+
+pub(in crate::skills) fn cancel_evasion() {
+    EVASION.with(Vec::clear);
+}
+
+pub(in crate::skills) unsafe fn finish_evasion(manager: u32) {
+    for hit in EVASION.with(core::mem::take) {
+        if hit.kouryu == unsafe { Owner::current(hit.owner) }
+            && crate::skills::kouryu::SKILL.enabled()
+            && crate::menu::boost(21) != 0
+        {
+            unsafe {
+                submit(manager, hit);
+            }
+        }
+    }
+}
+
+pub(in crate::skills) unsafe fn evasion(owner: Owner, origin: Point) {
+    unsafe {
+        snapshot(owner.actor, 450., None, Some((owner, origin)));
+    }
 }
 
 static PENDING: Shared<Vec<Pending>> = Shared::new(Vec::new());
@@ -276,22 +302,33 @@ pub unsafe extern "C" fn reflect(owner: u32, radius: f32) {
 }
 
 pub(super) unsafe fn counter(owner: u32, radius: f32, jewel: Option<Owner>) {
+    unsafe {
+        snapshot(owner, radius, jewel, None);
+    }
+}
+
+unsafe fn snapshot(owner: u32, radius: f32, jewel: Option<Owner>, dodge: Option<(Owner, Point)>) {
     // 817CF8E6 chooses object 103 or 104. 81DDBF9C then adds the
     // +44 halfword of row 89 once, independently of attack selection.
-    let rank = super::rank();
+    let rank = if dodge.is_some() { 0 } else { super::rank() };
     let compact = rank != 4;
-    let (motion, forward) = match (jewel.is_some(), compact) {
-        (false, true) => (
-            match rank {
-                1 => 24.,
-                2 => 36.,
-                _ => 48.,
-            },
-            150.,
-        ),
-        (false, false) => (68., FORWARD),
-        (true, true) => (72., 150.),
-        (true, false) => (92., FORWARD),
+    let (motion, forward) = if dodge.is_some() {
+        // 81F04AC8 object 127, attack row 128, sphere 66. No jewel bonus.
+        (30., 0.)
+    } else {
+        match (jewel.is_some(), compact) {
+            (false, true) => (
+                match rank {
+                    1 => 24.,
+                    2 => 36.,
+                    _ => 48.,
+                },
+                150.,
+            ),
+            (false, false) => (68., FORWARD),
+            (true, true) => (72., 150.),
+            (true, false) => (92., FORWARD),
+        }
     };
     unsafe {
         if !Source::CollisionEnd.ready()
@@ -334,14 +371,17 @@ pub(super) unsafe fn counter(owner: u32, radius: f32, jewel: Option<Owner>) {
             trace!("skip no_scene");
             return;
         };
-        let Some(origin) = particle::joint_position(owner, ANCHOR) else {
+        let Some(origin) = dodge
+            .map(|(_, p)| p)
+            .or_else(|| particle::joint_position(owner, ANCHOR))
+        else {
             trace!("skip no_joint");
             return;
         };
         let yaw = movement::yaw(owner);
         // 817CF8E6 keeps the original joint position for 3010:32 even on a miss.
         #[cfg(skill_fx)]
-        {
+        if dodge.is_none() {
             crate::skills::events::party::visuals::point(
                 owner,
                 super::SKILL.effect_id,
@@ -349,7 +389,7 @@ pub(super) unsafe fn counter(owner: u32, radius: f32, jewel: Option<Owner>) {
                 origin,
             );
             if jewel.is_some() {
-                super::fx::chime(owner, origin);
+                super::fx::counter_sound(owner, origin);
             }
             if compact {
                 super::fx::setsuna(owner, &origin, yaw);
@@ -381,12 +421,14 @@ pub(super) unsafe fn counter(owner: u32, radius: f32, jewel: Option<Owner>) {
             physical as i32
         );
         if physical > 0. && physical.is_finite() {
-            PENDING.with(|queue| {
+            let pending = if dodge.is_some() { &EVASION } else { &PENDING };
+            pending.with(|queue| {
                 queue.push(Pending {
                     manager,
                     owner,
                     jewel,
-                    needs_reflect: jewel.is_none() || !compact,
+                    needs_reflect: dodge.is_none() && (jewel.is_none() || !compact),
+                    kouryu: dodge.map(|(id, _)| id),
                     equipment,
                     area: scene.area(),
                     target,
@@ -462,12 +504,14 @@ unsafe fn settle(hit: &Pending) {
         let queue: unsafe extern "C" fn(u32, u32, u32, u32) -> i32 =
             core::mem::transmute(forge::mem::text_addr() + 0x9d6f8);
         let accepted = queue(actor, u32::from(target.part), amount, 0);
+        crate::skills::events::counter_strike(hit.owner);
         // Like 176AD0 for contact+64 bit 0, submit impact-only break
         // buildup. It does not add a second hit or accumulate KO.
         let buildup: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) =
             core::mem::transmute(read::<u32>(read(actor, 0), 1036));
         buildup(actor, u32::from(target.part), 0, amount, 0, 0);
-        crate::skills::events::utilities::reflect(
+        crate::skills::events::utilities::counter(
+            hit.kouryu.is_some(),
             hit.owner,
             actor,
             target.part,
@@ -479,8 +523,12 @@ unsafe fn settle(hit: &Pending) {
         {
             crate::skills::events::party::visuals::point(
                 hit.owner,
-                super::SKILL.effect_id,
-                2,
+                if hit.kouryu.is_some() {
+                    480
+                } else {
+                    super::SKILL.effect_id
+                },
+                if hit.kouryu.is_some() { 7 } else { 2 },
                 target.point,
             );
             super::fx::impact(hit.owner, &target.point);

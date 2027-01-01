@@ -10,6 +10,7 @@ mod azure;
 mod combat;
 mod components;
 mod day_icon;
+mod light_day;
 mod equipment;
 mod inversion;
 mod modifier;
@@ -58,6 +59,7 @@ fn pairing_changed() {
 struct Dialog {
     owner: u32,
     first: Item,
+    display_slot: u32,
     choice: u32,
     grid: bool,
 }
@@ -96,6 +98,7 @@ unsafe extern "C" fn menu(
             *s = Some(Dialog {
                 owner,
                 first,
+                display_slot: slot,
                 choice: 0,
                 grid: false,
             })
@@ -113,8 +116,9 @@ unsafe extern "C" fn menu(
         }
         // During the second step the caller passes the actual cursor slot.
         let mut other = Item::default();
-        if slot == first.slot
+        if slot == d.display_slot
             || !unsafe { lookup(slot, &mut other) }
+            || other.slot == first.slot
             || other.kind != first.kind
             || (first.instance != 0 && other.instance == first.instance)
         {

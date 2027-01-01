@@ -199,7 +199,7 @@ print("PASS GU event, recovery modifiers, Free Meal, HP cap, last dose, retail M
 
 g = setup({SAVE: g.files[SAVE]})
 load(g, bytes(9200))
-assert g.run(0x199048, g.box, ID) == 0
+assert g.run(0x199048, g.box, ID) == 10000
 assert stream(g) == bytes(9200)
 save(g)
 g = setup({SAVE: g.files[SAVE]})
@@ -207,4 +207,4 @@ scan(g)
 load(g, bytes(9200))
 assert g.run(0x199048, g.box, ID) == 10000
 assert g.run(0x199048, g.box, BALL) == 1
-print("PASS hidden inventory, IV01 save without definition and restore with all rows")
+print("PASS placeholder inventory, SDK JSON save without definition and restore with all rows")

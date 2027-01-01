@@ -10,6 +10,7 @@
 | --- | --- |
 | 刃打层数 | 最多四层，每层增加 5% 刀身物理攻击。全停与减速命中停顿期间暂停更新。武器连段内计时到零时保留一刻，退出连段清层数，收刀同时清计时。FZ 类型 18 的四道闪光分别跟随两把刀，按刃打计时重复播放。站定刃打第 50 帧可接 A 对应招式。空舞连斩的冲刺入口为双推后按 A。见[刃打状态](../src/battle/sharpen.rs)和[弹刀与刃打回放](../../mhgu-sdk-runtime/tests/verify_deflection.py)。 |
 | 分段取消 | FZ `81815F30` 的 w06 状态 21／片段 1414 在第 48 帧执行早段 A、B 或冲刺，第 116 帧开放后段 B 和冲刺。X+A 在真／极鬼人解放中派生状态 56，最早第 122 帧执行。状态 56 的片段 1430 在第 92 与 142 帧打开回避和冲刺窗口。回放还覆盖状态 8、20、43 第一片段预输入刃打、第二片段按各自时机执行，以及极鬼人第一次和第二次前滑的刃打接收与执行边界。见[双剑取消回放](../../mhgu-sdk-runtime/tests/verify_deflection.py)。 |
+| 回避斩与自然回耐 | 同步上游 `ec1a05c5`。本机真／极鬼人回避斩（状态 36–40、73–75、83–88）每次更新都调用 `movement::defer_stamina_recovery`，包括末个动作事件之后。仅延后 GU 自然回耐，双龙命中回耐仍由战斗组件结算。[回放](../../mhgu-sdk-runtime/tests/verify_deflection.py)在第 0、24、36 帧检查猎人 +10092，并对照普通斩击。 |
 | 自由态前回避 | FZ `811F08D4` 的极型自由态按鬼人阶段选组 0／槽 28、组 1／状态 40 或 84。真／极鬼人站定和持刀走路时，处理 GU 公共指令 3 及已进入共享步伐的同次 B 键。攻击取消仍由 `811EF15A` 的动作表窗口决定。前回避斩共用片段 1426，第 12／10 帧开放判定。见[双剑前回避回放](../../mhgu-sdk-runtime/tests/verify_deflection.py)。 |
 | 回避、空舞与骑乘 | 持刀翻滚第 10 帧起可预输入 X，前滚第 44 帧、侧滚第 42 帧执行。极鬼人滞空的 X+A 及 R 加 X+A 都可接空舞连斩。空舞连斩及命中后 A 终结关闭模板的骑乘值，普通滞空 X 的空舞终结保留骑乘值。见[双剑战斗控制](../src/battle.rs)和[输入回放](../../mhgu-sdk-runtime/tests/verify_deflection.py)。 |
 | 真鬼人、极鬼人与满火 | 片段 1448 分别触发解放爆光、刀光及干地／水面效果。左、右刀光路由使用各自旋转和关节，刀轨各自取装备刀模长度。真鬼人升极鬼人继承火焰槽，满火时切换颜色。见[双剑特效](../src/fx.rs)和[双手刀光回放](../../mhgu-sdk-runtime/tests/verify_deflection.py)。 |
@@ -68,7 +69,7 @@ python3 plugins/dual-blades-extreme/tests/verify_polish.py "$SDK_NRO" "$MHFZ_ELF
 
 极鬼人 A 派生上升斩的粒子跟随动作关节，发射时按猎人朝向定角。左右回避斩第 8 帧的残影按原版再偏转 90 度。前后回避残影按各自的局部偏移跟随猎人根节点，贴地粒子按每条动作事件的旋转模式定角。鬼人化期间，定时白刀轨按原版停用左刀的类型 2 路由。离线回放核对了这些发射参数和 GU 合并成品粒子资源后的挂点与朝向。见[双剑特效回放](../../mhgu-sdk-runtime/tests/verify_deflection.py)。
 
-选择随 GU 保存写入 [SDK 角色存档](https://github.com/super-wzk/mhgu-mods/blob/main/plugins/mhgu-sdk-runtime/docs/equipment.md)。双剑及大剑各自记录。
+选择随 GU 保存写入 [SDK 角色存档](https://github.com/super-wzk/mhgu-mods/blob/0f76432b9c780df37a0de1ccea74eff04a1abcae/plugins/mhgu-sdk-runtime/docs/equipment.md)。双剑及大剑各自记录。
 
 ## 故障排查
 
@@ -88,7 +89,7 @@ GU 公共指令 30 会在 `27CA28` 的组合键窗口结束前报告 X。单键�
 
 ### 命中与状态
 
-- **普通空舞出现骑乘值。** GU 的双剑 HDP 行 61、62 同时带空中斩击形状和骑乘属性。注册器在本次 HDP 行副本上处理 `Attack::NO_MOUNT`，先清除骑乘属性再调用 GU 构造，形状沿用原模板。普通空舞连斩与命中后按 A 的终结使用无骑乘设置。跳下台阶等普通滞空按 X 是单独的终结动作，保留骑乘值。普通空舞状态里的 X 分支已移除。见[命中构造](https://github.com/super-wzk/mhgu-mods/blob/main/plugins/mhgu-sdk-runtime/src/weapon/style/attack.rs)和[双剑战斗控制](../src/battle.rs)。
+- **普通空舞出现骑乘值。** GU 的双剑 HDP 行 61、62 同时带空中斩击形状和骑乘属性。注册器在本次 HDP 行副本上处理 `Attack::NO_MOUNT`，先清除骑乘属性再调用 GU 构造，形状沿用原模板。普通空舞连斩与命中后按 A 的终结使用无骑乘设置。跳下台阶等普通滞空按 X 是单独的终结动作，保留骑乘值。普通空舞状态里的 X 分支已移除。见[命中构造](../../mhgu-sdk-runtime/src/weapon/style/attack.rs)和[双剑战斗控制](../src/battle.rs)。
 
 ### 模型、声音与特效
 

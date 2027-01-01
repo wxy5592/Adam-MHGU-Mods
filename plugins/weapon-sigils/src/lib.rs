@@ -2,7 +2,7 @@
 use mhfz_sdk::flavor::{component, *};
 
 extern "C" fn default_value(id: u32) -> i32 {
-    if matches!(id, BLADE_POLISH | SNS_VACUUM..=754) {
+    if matches!(id, BLADE_POLISH | SNS_VACUUM..=754 | LBG_JUST | HAMMER_SWING) {
         i32::from(id == SNS_VACUUM || (id >= SETSUNA && setsuna_weapon(id - SETSUNA)))
     } else {
         -1

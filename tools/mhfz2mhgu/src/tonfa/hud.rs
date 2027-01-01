@@ -265,7 +265,7 @@ impl Tile<'_> {
     }
 }
 
-pub(super) fn texture(dat: &Path, color: [u8; 4]) -> Result<Vec<u8>> {
+pub(super) fn textures(dat: &Path, color: [u8; 4]) -> Result<[Vec<u8>; 2]> {
     let bundle = pac::decode(crate::read(&dat.join("mhf.bin"))?)?;
     let source = image::decode(&pac::member(&bundle, 4)?)?;
     let animation = pac::member(&bundle, 20)?;
@@ -336,8 +336,10 @@ pub(super) fn texture(dat: &Path, color: [u8; 4]) -> Result<Vec<u8>> {
             atlas[dst..dst + 4 * CANVAS].copy_from_slice(&tile.pixels[src..src + 4 * CANVAS]);
         }
     }
-    // Add six-cell crops in the old transparent padding. The last dance
-    // frame uses only its first 72 columns. Row two stops at y=192.
+    // Stock samples the entire 144x72 crop, including its transparent tail.
+    // Keep Hiden on its own single-column plate. GaugePlate advances short
+    // cells by 32 rows, so frame 1 of the 72px border ends before fill 5.
+    let mut hiden = vec![0; WIDE * ATLAS_HEIGHT * 4];
     for frame in 0..=20 {
         tile.origin = [0, 0];
         tile.pixels.fill(0);
@@ -358,18 +360,16 @@ pub(super) fn texture(dat: &Path, color: [u8; 4]) -> Result<Vec<u8>> {
                 }
             }
         }
-        let (x, y, rows) = if frame == 20 {
-            (WIDTH - WIDE, 13 * HEIGHT, HEIGHT)
+        let (y, rows) = if frame == 20 {
+            (HEIGHT, HEIGHT)
         } else {
-            (frame * WIDE, 192, 16)
+            ((5 + frame) * 32, 16)
         };
-        for row in 0..rows {
-            let src = 4 * row * WIDE;
-            let dst = 4 * ((y + row) * WIDTH + x);
-            let target = &mut atlas[dst..dst + 4 * WIDE];
-            ensure!(target.iter().all(|&v| v == 0), "w11 six-cell HUD overlap");
-            target.copy_from_slice(&tile.pixels[src..src + 4 * WIDE]);
-        }
+        hiden[4 * y * WIDE..4 * (y + rows) * WIDE]
+            .copy_from_slice(&tile.pixels[..4 * rows * WIDE]);
     }
-    mhgu_resource::tex::rgba8_unmipped(WIDTH as u32, ATLAS_HEIGHT as u32, &atlas)
+    Ok([
+        mhgu_resource::tex::rgba8_unmipped(WIDTH as u32, ATLAS_HEIGHT as u32, &atlas)?,
+        mhgu_resource::tex::rgba8_unmipped(WIDE as u32, ATLAS_HEIGHT as u32, &hiden)?,
+    ])
 }

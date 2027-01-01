@@ -9,7 +9,7 @@ use mhgu_sdk::weapon::style::{action, hunter};
 
 #[cfg(skill_fx)]
 pub(super) mod fx;
-mod hit;
+pub(super) mod hit;
 
 pub(super) const SKILL: Skill = Skill {
     system_id: 157,

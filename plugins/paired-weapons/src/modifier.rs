@@ -3,6 +3,8 @@
 use super::*;
 use combat::{get, put};
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, Ordering};
+use mhgu_sdk::combat::hit::extensions::{self, PhysicalInput, Resolution, Subscriber};
 use mhgu_sdk::weapon::{EquippedWeapon, style::hunter};
 core::arch::global_asm!(
     include_str!("bridges.S"),
@@ -153,6 +155,9 @@ unsafe fn contact(hit: u32, f: impl FnOnce() -> u32) -> u32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pair_collide(m: u32, h: u32, t: u32) -> u32 {
     unsafe {
+        if h != 0 && t != 0 && get::<u8>(h, 16) == 2 {
+            return light_day::with_shot(h, || next_collide(m, h, t));
+        }
         contact(h, || {
             if h == 0 || get::<u8>(h, 16) != 0 {
                 return next_collide(m, h, t);
@@ -262,6 +267,104 @@ unsafe fn accepts_cut(target: u32, part: u8) -> bool {
             && (get::<u8>(row, 4) == 1 || get::<u8>(row, 5) == 1)
     }
 }
+enum PhysicalChange {
+    CutBonus(u8),
+    Inverted(u8),
+}
+
+// Both SDK generations use the same local, weapon, HTS and DTT checks.
+unsafe fn physical_change(
+    scene: u32,
+    hit: u32,
+    target: u32,
+    part: u32,
+    actor: u32,
+) -> Option<PhysicalChange> {
+    unsafe {
+        if [scene, hit, target, part, actor].contains(&0) {
+            return None;
+        }
+        // Vita 816FA248 adds parameter 46 only to the slash hitzone.
+        // MCU1 checks the controller's day flag, including remote attacks.
+        if components::active(flavor::component::DAY)
+            && matches!(hit.wrapping_sub(actor), 12320 | 12504)
+            && get::<u32>(hit, 12) == actor
+            && get::<u8>(hit, 16) == 0
+            && get::<u32>(hit, 64) & 3 == 2
+            && get::<u8>(part, 8) < 8
+        {
+            let bonus = flavor::magnet_cut(actor, get(hit, 132));
+            if bonus != 0 && accepts_cut(target, get(part, 8)) {
+                return Some(PhysicalChange::CutBonus(bonus.min(255) as u8));
+            }
+        }
+        if !enabled(flavor::INVERSION) || local(actor) != Some(TONFA) {
+            return None;
+        }
+        inversion::blunt(scene, hit, target, part, actor).map(PhysicalChange::Inverted)
+    }
+}
+
+unsafe extern "C" fn physical(resolution: &Resolution, input: &mut PhysicalInput) {
+    let ctx = resolution.context;
+    let change = unsafe {
+        physical_change(
+            resolution.manager,
+            ctx.hit,
+            ctx.target,
+            resolution.part,
+            ctx.actor,
+        )
+    };
+    match change {
+        Some(PhysicalChange::CutBonus(bonus)) => {
+            input.cut += u32::from(bonus).min(255u32.saturating_sub(input.cut));
+        }
+        Some(PhysicalChange::Inverted(value)) => {
+            input.blunt = u32::from(value);
+            input.blunt_weight = input.cut_weight.max(input.blunt_weight);
+            input.cut_weight = 0.;
+        }
+        None => (),
+    }
+}
+
+// Only a ready standard SDK without HXE1 uses the old ARM bridge. Register
+// once for both features even when their NROs arrive before the SDK.
+fn request_physical() {
+    static QUEUED: AtomicBool = AtomicBool::new(false);
+    if !QUEUED.swap(true, Ordering::Relaxed) {
+        mhgu_sdk::scene::when_ready(install_physical);
+    }
+}
+
+extern "C" fn install_physical() {
+    if extensions::available() {
+        if !extensions::subscribe(&Subscriber {
+            id: u32::from_le_bytes(*b"AWPH"),
+            priority: 100,
+            physical: Some(physical),
+            ..Subscriber::default()
+        }) {
+            forge::log::prelude::warn!("paired-weapons: HXE1 subscription rejected");
+        }
+        return;
+    }
+    unsafe {
+        let base = forge::mem::text_addr();
+        if matches(0x1781e4, [0xe5d80006, 0xe58d5000]) && get::<u32>(base, 0x1781f4) == 0xebffd69c {
+            forge::sys::hook::forge_hook_create(
+                (base + 0x1781e4) as *const _,
+                mhgu_modifier_physical as *const _,
+                &raw mut RESUME,
+            );
+        }
+        if RESUME.is_null() {
+            forge::log::prelude::warn!("paired-weapons: legacy physical input unavailable");
+        }
+    }
+}
+
 static mut RESUME: *const c_void = core::ptr::null();
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mhgu_resume_physical() -> *const c_void {
@@ -277,40 +380,25 @@ unsafe extern "C" fn mhgu_prepare_physical(
     row: u32,
     out: u32,
 ) -> u32 {
+    if row == 0 || out == 0 {
+        return 0;
+    }
     unsafe {
-        if [scene, hit, target, part, row, out].contains(&0) || actor == 0 {
-            return 0;
-        }
-        // Vita 816FA248 adds parameter 46 only to the slash hitzone.
-        // This temporary row is private to GU 16DC6C. Reuse 1781E4.
-        if components::active(flavor::component::DAY)
-            && matches!(hit.wrapping_sub(actor), 12320 | 12504)
-            && get::<u32>(hit, 12) == actor
-            && get::<u8>(hit, 16) == 0
-            && get::<u32>(hit, 64) & 3 == 2
-            && get::<u8>(part, 8) < 8
-        {
-            let bonus = flavor::magnet_cut(actor, get(hit, 132));
-            if bonus != 0 && accepts_cut(target, get(part, 8)) {
+        match physical_change(scene, hit, target, part, actor) {
+            Some(PhysicalChange::CutBonus(bonus)) => {
                 put(
                     out,
                     0,
-                    [
-                        get::<u8>(row, 0).saturating_add(bonus.min(255) as u8),
-                        get::<u8>(row, 1),
-                    ],
+                    [get::<u8>(row, 0).saturating_add(bonus), get::<u8>(row, 1)],
                 );
-                return 2;
+                2
             }
+            Some(PhysicalChange::Inverted(value)) => {
+                put(out, 0, [get::<u8>(row, 0), value]);
+                1
+            }
+            None => 0,
         }
-        if local(actor) != Some(TONFA) || !enabled(flavor::INVERSION) {
-            return 0;
-        }
-        let Some(value) = inversion::blunt(scene, hit, target, part, actor) else {
-            return 0;
-        };
-        put(out, 0, [get::<u8>(row, 0), value]);
-        1
     }
 }
 fn matches(site: u32, expected: [u32; 2]) -> bool {
@@ -347,28 +435,27 @@ pub(super) fn install_travel() -> bool {
     ready
 }
 
+// HXE1 before excludes projectiles. Share the existing 16C0C8 bridge
+// with sigils, dual wield and tonfa, even for a day-only installation.
+pub(super) fn install_light_day() -> bool {
+    group!((0x16c0c8, enter_collide, saved_collide, 0xe24ddf53, 0xe7c3d01f))
+        && unsafe { light_day::publish() }
+}
+
+pub(crate) fn install_details() -> bool {
+    group!((
+        0x57f558,
+        enter_details,
+        saved_details,
+        0xe596004c,
+        0xe3500000
+    ))
+}
+
 pub fn install(index: usize) -> bool {
     use flavor::component::{DAY, DUAL, SIGILS, TONFA};
-    let base = forge::mem::text_addr();
-    unsafe {
-        if matches!(index, DAY | TONFA) && RESUME.is_null() {
-            if matches(0x1781e4, [0xe5d80006, 0xe58d5000])
-                && get::<u32>(base, 0x1781f4) == 0xebffd69c
-            {
-                forge::sys::hook::forge_hook_create(
-                    (base + 0x1781e4) as *const _,
-                    mhgu_modifier_physical as *const _,
-                    &raw mut RESUME,
-                );
-            } else {
-                forge::log::prelude::warn!("paired-weapons: physical input already modified");
-            }
-        }
-        if index == TONFA && RESUME.is_null() {
-            return false;
-        }
-    }
     if index == DAY {
+        request_physical();
         group!((
             0x6343c0,
             enter_day_icon,
@@ -397,6 +484,7 @@ pub fn install(index: usize) -> bool {
         return false;
     }
     if index == TONFA {
+        request_physical();
         return true;
     }
     if !group!(
@@ -417,13 +505,7 @@ pub fn install(index: usize) -> bool {
     ) {
         return false;
     }
-    group!((
-        0x57f558,
-        enter_details,
-        saved_details,
-        0xe596004c,
-        0xe3500000
-    ));
+    install_details();
     if index == DUAL {
         if !group!(
             (
@@ -452,11 +534,11 @@ pub fn install(index: usize) -> bool {
     }
     group!((0x38aaf8, enter_reward, saved_reward, 0xe1a05000, 0xe3550000));
     group!((
-        0x177500,
+        0x177508,
         enter_crystal,
         saved_crystal,
-        0xeebd1ac0,
-        0xeeb40ac2
+        0xeef1fa10,
+        0xeeb50ac0
     ));
     if group!((
         0x47b5a0,

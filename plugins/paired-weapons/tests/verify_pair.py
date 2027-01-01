@@ -4,15 +4,18 @@ import sys
 import struct
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent / "great-sword-extreme/tests"))
+sys.path.append(str(ROOT / "tests"))
 from verify_style import boot, hunters, MANAGER, api_for
 from unicorn import arm_const as arm
+import physical_fixture
 
 elf = (ROOT.parents[1] / "mhgu/main.elf").read_bytes()
 from gu_replay import STACK
 from verify_style import select_character,SAVE,character_save
 import json
-sites={0x5b91e8,0x1781e4,0x71808c,0x2ad290,0x16c0c8,0x178864,0x178038,0x1748b0,0x29b8d4,0x27a864,0x57f558,0x307f20,0x2b76d4,0x281f00,0x2e0874,0x38aaf8,0x177500,0x6343c0,0x47b5a0,0x119aa68,0x2b8f98,0x3015f0,0x169704,0x200510,0x1ffffc,0x470e70,0x178684,0x4a30dc,0x4a3164}
-plugin=ROOT/"dist/Adam-1-武器公共组件/romfs/nativeNX/plugins/paired-weapons.nro"
+sites={0x5b91e8,0x1781e4,0x71808c,0x2ad290,0x16c0c8,0x178864,0x178038,0x1748b0,0x29b8d4,0x27a864,0x57f558,0x307f20,0x2b76d4,0x281f00,0x2e0874,0x38aaf8,0x177508,0x6343c0,0x47b5a0,0x119aa68,0x2b8f98,0x3015f0,0x169704,0x200510,0x1ffffc,0x470e70,0x178684,0x4a30dc,0x4a3164}
+plugin=ROOT/"paired_weapons.nro"
+PAIR_BASE=0x9400000  # Leave room for the enhanced SDK and its BSS.
 sdk=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT.parent/"mhgu-sdk-runtime/dist/mhgu-sdk/romfs/nativeNX/plugins/mhgu-sdk.nro"
 def registry_api(g):
     # Resolve from the live GU type table, not SDK filenames or offsets.
@@ -24,18 +27,21 @@ def registry_api(g):
 scatter_sites = {0x470e70,0x178684,0x4a30dc,0x4a3164}
 azure_sites = {0x169704, 0x200510, 0x1ffffc}
 
-def start(provider,config=None,reverse=False,conflict=False,files=None):
+def start(provider,config=None,reverse=False,conflict=False,files=None,physical=False):
     g=boot(elf,None,order=())
-    sys.path.append(str(ROOT / "tests"))
     import components
     components.prepare(g)
     g.put(0x188c76c, MANAGER)
     g.files.update(files or {})
-    g.inline_hooks=g.inline_hooks|sites
-    g.grid_hooks=g.grid_hooks|sites|{0x2ad288,0x16c0c0,0x17885c}
+    # The expanded item box also wraps the GU cursor used by equipment.
+    g.inline_hooks=g.inline_hooks|sites|{0x5530b8}
+    g.grid_hooks=g.grid_hooks|sites|{0x5530b8,0x2ad288,0x16c0c0,0x17885c}
+    if physical:
+        g.inline_hooks |= physical_fixture.ENTRIES
+        g.grid_hooks |= physical_fixture.ENTRIES
     if config:g.files[SAVE]=config
     if conflict:g.put(conflict,0)
-    order=[(plugin,0x9200000)]
+    order=[(plugin,PAIR_BASE)]
     if provider:order.insert(0,(provider,0x9000000))
     for path,base in order[::-1] if reverse else order:
         before=set(g.hooks)
@@ -55,16 +61,18 @@ def start(provider,config=None,reverse=False,conflict=False,files=None):
                 skipped |= scatter_sites
             if conflict in azure_sites or conflict == 0x281f00:
                 skipped |= azure_sites
-            assert added == sites - skipped, (added, g.logs)
+            expected = (sites - components.LEGACY - skipped) | (components.physical_sites(g) - before)
+            assert added == expected, (added ^ expected, g.logs)
         else:
-            assert not any(abs(i-j)<8 for i in added for j in sites)
+            assert not any(abs(i-j)<8 for i in added for j in sites - components.LEGACY)
             registry_api(g)
+    assert set(g.hooks) & (components.LEGACY | components.HXE1) == components.physical_sites(g)
     if provider:select_character(g,0)
     return g
 
 # Read the local names in the matching ELF. They are not public NRO imports.
-def symbols():
-    so=(ROOT/"target/armv7a-none-eabi/release/libpaired_weapons.so").read_bytes()
+def symbols(path=ROOT/"target/armv7a-none-eabi/release/libpaired_weapons.so"):
+    so=path.read_bytes()
     offset=struct.unpack_from("<I",so,32)[0]
     stride,n=struct.unpack_from("<HH",so,46)
     sections=[struct.unpack_from("<10I",so,offset+i*stride) for i in range(n)]
@@ -76,14 +84,14 @@ def symbols():
             yield so[strings+name:so.index(0,strings+name)].decode(),value
 syms=dict(symbols())
 def setting(index, value):
-    assert g.run(0x9200000+syms["flavor_set"], index, int(value)) == 1, g.logs
+    assert g.run(PAIR_BASE+syms["flavor_set"], index, int(value)) == 1, g.logs
     assert option(index) == value
 
 def option(index):
     return g.run(g.get(api_for(g,b"frontier::WeaponFlavorV1",b"WFL1")),index)
 names="menu reset start wear changed contact factors native_model leave affinity".split()
 def cb(i,*args):
-    return g.run(0x9200000+syms["paired_"+names[i]],*args)
+    return g.run(PAIR_BASE+syms["paired_"+names[i]],*args)
 g=start(sdk)
 assert [option(i) for i in (0,1,2,3,4,1024,0xffffffff)] == [1,1,0,0,0,0,0]
 actor,eq,remote=hunters(g)
@@ -121,7 +129,7 @@ print("Tonfa bypass, DB duplicate slot and cross-type rejection passed")
 # Native DB item pair. Check the same fields the GU constructor reads.
 rows=[item(11,0,0,3),item(11,1,0,5,240,4,40)]
 assert [press(k) for k in (0,0x40,0x2000)]==[1,1,3] and press(0x2000,1)==0
-save=g.alloc(90000)
+save=g.calloc(1,0x40000)  # Includes GU's cell flags at +399fc.
 g.put(0x1856fe8,save)
 g.put(0x1856b18,g.alloc(256))
 category=next(i for i in range(7,22) if g.run(0xdaea4,i)==11)
@@ -649,6 +657,8 @@ for fn,v in ((0xdb7e0,120),(0xdb88c,10),(0xdb900,7),(0xdb984,1),(0xdba5c,20)):
     g.stub(g.originals[fn],lambda *_,v=v:v)
 def stub_commit(g):
     global window,labels,tints,icons,grid_panel
+    # Empty cells close panels 3/4 via 65CC0C. No real GUI windows here.
+    g.put(box+52,g.calloc(5,4))
     window,labels,tints,icons=g.alloc(200),[],[],[]
     grid_panel=g.alloc(160)
     g.put(grid_panel+88,box+372)
@@ -666,7 +676,7 @@ def stub_commit(g):
         assert cur==box+372
         if buttons&0x20:g.cpu.mem_write(cur+20,bytes([g.cpu.mem_read(cur+20,1)[0]+1]))
         if buttons&0x100:g.cpu.mem_write(cur+24,bytes([1,0]))
-    g.stub(0x5530b8,move)
+    g.stub(g.originals.get(0x5530b8,0x5530b8),move)
     g.stub(0x56e6fc,lambda panel,group,cell,color:tints.append((group,cell,color)))
     g.stub(g.originals[0x56ea38],lambda panel,group,cell,row:icons.append(cell))
     # Replace only the renderer body, keeping the SDK and both GU prologues.
@@ -682,6 +692,12 @@ def stub_commit(g):
     g.stub(g.originals[0x72ab38],lambda *_:0)
 commits=[]
 stub_commit(g)
+# The unified SDK maps occupied cells when 718084 first enters this box.
+other=next(i for i in range(7,22) if g.run(0xdaea4,i)==0)
+g.put(save+32+44*2,other|(3<<16))
+g.put(save+32+44*3,1|(3<<16))
+g.put(save+32+44*101,category|(5<<16))
+g.put(save+32+44*123,category|(3<<16))
 def frame(key):
     g.put(pad+27644,key)
     return g.run(0x718084,box)
@@ -695,16 +711,12 @@ for key in (0,0x10,0x2000):
 assert "先选的手为主手" in labels[-1] and "【右手】" in labels[-1]
 assert g.get(window+24)==0 and g.get(box+136)==0
 assert frame(0x2000)==1 and not commits
-other=next(i for i in range(7,22) if g.run(0xdaea4,i)==0)
-g.put(save+32+44*2,other|(3<<16))
-g.put(save+32+44*3,1|(3<<16))
 g.run(0x5b91e0,grid_panel)
 assert [cell for group,cell,v in tints if group==12 and v==0xff303030]==[2,4,5],tints
 assert icons==[3],icons
 assert frame(0x20)==1 and g.get(box+824)==1
 assert frame(0x20)==1 and g.get(box+824)==2
 assert frame(0x2000)==1 and not commits
-g.put(save+32+44*101,category|(5<<16))
 assert frame(0x100)==1 and g.get(box+824)==102
 g.cpu.mem_write(box+392,bytes([1]))
 assert frame(0x2000)==1 and g.get(box+824)==0 and g.half(box+396)==0
@@ -716,16 +728,97 @@ assert commits==[0]
 assert g.get(box+136)==4
 # A weapon on page two, row three and column four. The old highlight
 # points at an empty cell. Double-hand confirmation must equip slot 123.
-g.put(save+32+44*123,category|(3<<16))
 g.cpu.mem_write(box+392,bytes([3,2,10,10,1,0]))
 g.put(box+136,3)
 assert frame(0)==1 and g.get(box+136)==3 and commits==[0]
 assert frame(0x2000)==1 and g.get(box+136)==4 and commits==[0,123]
-other=next(i for i in range(7,22) if g.run(0xdaea4,i)==0)
 g.put(save+32+44*123,other|(3<<16))
 g.put(box+136,3)
 assert frame(0)==1 and g.get(box+136)==4 and commits==[0,123,123]
 print("GU case 3: cancel, single commit, page two cursor and non-DB pass-through passed")
+
+if 0x146408 in g.hooks:
+    from unicorn import UC_HOOK_CODE
+    from gu_replay import REGS
+
+    # A fresh controller binds its own draw panel. Keep the SDK's real
+    # logical inventory active during both 718084 input and 5B91E0 drawing.
+    box=g.calloc(1,1800)
+    g.put(box+52,g.calloc(5,4))
+    g.put(box+88,2)
+    g.cpu.mem_write(box+394,bytes([10,10]))
+    g.put(grid_panel+88,box+372)
+    g.cpu.hook_del(g.traps.pop(0x65cb3c))
+    g.stub(0x65cb3c,lambda owner,i,*_:grid_panel if owner==box and i==2 else 0)
+
+    def in_grid(target,*args,first=save):
+        # Replace one controller input with a GU call inside the SDK scope.
+        def action(cpu,*_):
+            for reg,value in zip(REGS,(first,*args)):
+                cpu.reg_write(reg,value)
+            cpu.reg_write(arm.UC_ARM_REG_PC,target)
+        pc=g.trampolines[0x718084]
+        handle=g.cpu.hook_add(UC_HOOK_CODE,action,begin=pc,end=pc)
+        try:
+            return g.run(0x718084,box)
+        finally:
+            g.cpu.hook_del(handle)
+
+    def select_first(slot,key):
+        commits.clear()
+        labels.clear()
+        g.cpu.mem_write(box+392,bytes([slot,0]))
+        g.put(box+136,3)
+        assert frame(0)==1 and labels and g.get(window+24)==1 and not commits, (slot,commits)
+        assert frame(key)==1 and frame(0x2000)==1 and not commits
+        assert g.get(box+136)==0 and g.get(box+824)==slot and not g.get(window+24)
+        assert frame(0x2000)==1 and not commits  # Reject the same weapon.
+
+    def assert_pair(hand,main,offhand):
+        # The fixture records the native equip callback instead of writing an actor.
+        assert commits==[main] and g.get(box+136)==4
+        g.cpu.mem_write(g.get(0x1885b58)+132,struct.pack("<H",main))
+        # Snapshot both in the projected controller and outside it.
+        ids=(3,5)
+        expected=(hand,main,offhand,ids[main],ids[offhand],0,0)
+        assert in_grid(g.get(pair_api),first=stored)==1
+        assert struct.unpack("<7I",g.cpu.mem_read(stored,28))==expected
+        assert g.run(g.get(pair_api),stored)==1
+        assert struct.unpack("<7I",g.cpu.mem_read(stored,28))==expected
+
+    for physical,display in ((0,4),(1,5)):
+        assert in_grid(0x143a14,0,physical,display)==1
+        assert in_grid(0x14394c,0,0,display)==save+28+44*physical
+    select_first(4,0x40)
+    assert frame(0x20)==1 and g.get(box+824)==5
+    assert frame(0x4000)==1 and not commits
+    assert g.get(box+824)==4 and g.half(box+392)==4 and g.get(box+136)==0
+    select_first(4,0x40)
+    tints.clear()
+    icons.clear()
+    # Keep the grid's normal enabled filter. Only the main hand and the
+    # two non-DB cells are dimmed. The enabled offhand needs no redraw.
+    assert in_grid(0x14394c,0,0,4)==save+28
+    assert in_grid(0x14394c,0,0,5)==save+72
+    g.run(0x5b91e0,grid_panel)
+    for layer in (12,13):
+        assert [cell for group,cell,v in tints if group==layer and v==0xff303030]==[4,5,6],tints
+    assert not icons,icons
+    assert frame(0x20)==1 and frame(0x2000)==1 and g.get(box+824)==4
+    assert_pair(1,0,1)
+    # Display 0 is the offhand even though physical 0 is the main hand.
+    assert in_grid(0x143a14,0,5,0)==1
+    select_first(4,0x40)
+    g.cpu.mem_write(box+392,bytes([0,0]))
+    assert frame(0x2000)==1 and g.get(box+824)==4
+    assert_pair(1,0,1)
+    # Reverse the pairing: display 1 now holds physical 0.
+    assert in_grid(0x143a14,0,4,1)==1
+    select_first(0,0x10)
+    g.cpu.mem_write(box+392,bytes([1,0]))
+    assert frame(0x2000)==1 and g.get(box+824)==0
+    assert_pair(2,1,0)
+    print("SDK grid moves: mapped hands, cancellation, duplicate rejection, shading and DB01 passed")
 
 cb(2,actor,0x10011)
 cb(5,actor,0x10011,hit,1)
@@ -737,7 +830,7 @@ cb(8,actor)
 from verify_menu import register_weapon
 data=json.loads(character_save({}))
 data["data"]["inventory"]={"instances":{"1":{"equipment":4353,"upgrade":0}},"equipped":1,"sets":{}}
-g=start(sdk,json.dumps(data).encode())
+g=start(sdk,json.dumps(data).encode(),physical=True)
 actor,eq,remote=hunters(g)
 from unittest.mock import patch
 # The shared registration fixture requests V8. Adapt only that fixture,
@@ -746,38 +839,8 @@ with patch("verify_menu.api_for", lambda game, name, magic: registry_api(game)
            if name == b"mhgu::WeaponRegistryV8" else api_for(game, name, magic)):
     register_weapon(g,ident=17,style=17)
 assert g.run(g.get(registry_api(g)+4)) == 0x10011
-g.put(actor+5060,g.get(0x1885b58)+124)
-hit=actor+12320
-g.put(hit+12,actor)
-g.put(hit+48,0x20)
-g.cpu.mem_write(hit+109,b"\x01")
-monster,state,boxes,scene,table,values=[g.alloc(n) for n in (32000,2000,440,9000,1024,128)]
-g.put(monster,table)
-g.put(monster+5160,state)
-virtual(table,880,lambda _,switch,*args:int(switch==9))
-g.stub(0x710b0,lambda *_:boxes)
-g.stub(0x7e11c,lambda *_:0)
-for i,v in enumerate([65,25,40,30,45,44,25,20]):
-    g.cpu.mem_write(boxes+44*i+6,bytes([i]))
-    g.cpu.mem_write(scene+28+32*i,b"\x01")
-    g.put(state+1048+4*i,values+10*i)
-    g.cpu.mem_write(values+10*i,bytes([21,v]))
-g.put(boxes+44*8,65535)
-def invert(group,form,owner,expected):
-    row=values+10*group
-    g.put(hit+136,form)
-    for reg,v in [(arm.UC_ARM_REG_R4,hit),(arm.UC_ARM_REG_R5,owner),(arm.UC_ARM_REG_R6,row),
-                  (arm.UC_ARM_REG_R8,boxes+44*group),(arm.UC_ARM_REG_R9,scene),
-                  (arm.UC_ARM_REG_R11,monster),(arm.UC_ARM_REG_S0,0x42c80000),(arm.UC_ARM_REG_S1,0)]:
-        g.cpu.reg_write(reg,v)
-    g.run(0x1781e4,scene,monster,row,0,until=0x16dc6c)
-    assert g.cpu.reg_read(arm.UC_ARM_REG_SP)==STACK and g.get(STACK)==owner and g.get(STACK+4)==group
-    ptr=g.cpu.reg_read(arm.UC_ARM_REG_R2)
-    if expected is None:
-        assert ptr==row and g.cpu.reg_read(arm.UC_ARM_REG_S0)==0x42c80000
-    else:
-        assert ptr==STACK+28 and g.cpu.mem_read(ptr,2)==bytes([21,expected]),(hex(ptr),expected)
-        assert g.cpu.reg_read(arm.UC_ARM_REG_S1)==0x42c80000 and g.cpu.reg_read(arm.UC_ARM_REG_S0)==0
+fight=physical_fixture.target(g,actor,remote)
+invert,boxes,monster,state=fight.invert,fight.boxes,fight.monster,fight.state
 # A mismatched descriptor must not dispatch through the service pointer.
 for version in (b"9", b"8"):
     name=g.alloc(32)
@@ -800,9 +863,9 @@ rolls=iter([1,0])
 g.stub(0x27c8f8,lambda *_: next(rolls))
 assert [cb(3,actor,0x10011,-1,0) for _ in range(2)]==[1,0]
 setting(1,True)
-invert(7,0,actor,65)
-invert(0,0,actor,20)
-invert(7,2,actor,None)
+assert invert(7,0,actor,65)==68
+assert invert(0,0,actor,20,hand=1)==21
+assert invert(7,2,actor,None)==22
 invert(7,0,remote,None)
 g.put(boxes+12,9)
 invert(7,0,actor,45)
@@ -815,23 +878,62 @@ g.put(eq+1236,11)
 invert(7,0,actor,None)
 # A projected Tonfa goes directly to the original equip operation.
 # The projected record is only 44 bytes long.
-box,pad,save=g.alloc(1800),g.alloc(28000),g.alloc(90000)
+box,pad,save=g.alloc(1800),g.alloc(28000),g.calloc(1,0x40000)
 g.put(0x188c670,pad)
 g.put(0x1856fe8,save)
 g.put(box+88,2)
 g.cpu.mem_write(box+394,bytes([10,10]))
 g.put(box+136,3)
-record=g.alloc(88)
-for addr in (record,record+44):
-    g.put(addr+4,0xffff0007)
-    g.put(addr+28,4353)
-    g.cpu.mem_write(addr+36,b"FZBX")
-g.stub(g.originals[0x14394c],lambda _,kind,page,slot:record+slot*44 if slot<2 and not page else 0)
 commits=[]
 stub_commit(g)
-assert frame(0)==1 and commits==[0] and not labels and not g.get(window+24)
+unified = 0x146408 in g.hooks
+if unified:
+    # Start on a native dual blade. The registered Tonfa occupies logical
+    # slot 0 and the SDK handles 144768 without calling GU's native body.
+    equipped=g.get(registry_api(g)+4)
+    g.put(save+32+44,category|(5<<16))
+    assert g.run(0x144768,save,1,0)==1 and commits==[1]
+    assert g.run(equipped)==11
+    commits.clear()
+else:
+    # The older SDK keeps a separate box. Supply its projected records.
+    record=g.alloc(88)
+    for addr in (record,record+44):
+        g.put(addr+4,0xffff0007)
+        g.put(addr+28,4353)
+        g.cpu.mem_write(addr+36,b"FZBX")
+    g.stub(g.originals[0x14394c],lambda _,kind,page,slot:record+slot*44 if slot<2 and not page else 0)
+assert frame(0)==1 and g.get(box+136)==4 and not labels and not g.get(window+24)
+if unified:
+    assert not commits and g.run(equipped)==0x10011
+else:
+    assert commits==[0]
 print("Projected Tonfa passes through GU without paired dialog")
 print("Integrated ARM inversion: short 20->65 and 65->20, disabled zones, long, peer and DB bypass passed")
+
+if "--magnet" in sys.argv:
+    # The actual Adam controller supplies MCU1; seed only the resource identity.
+    magnet=ROOT.parent/"magnet-spike"
+    base=0xa600000
+    ex=g.load(magnet/"magnet_spike.nro",base)
+    for event in ("forge_onLoad","forge_onInit"):
+        g.run(ex[event],MANAGER)
+    elf_path=magnet/"target/armv7a-none-eabi/release/libmagnet_spike.so"
+    shapes,=[base+addr for name,addr in symbols(elf_path) if "CUT_SHAPES" in name]
+    slash=g.alloc(16)
+    g.put(shapes,slash)
+    assert api_for(g,b"frontier::MagnetCutV1",b"MCU1")
+    breaks=g.get(g.get(monster+30188)+104)
+    for day,kind,stage,mode,shape,cut in (
+        (True,1,0,2,slash,23),(False,1,0,2,slash,21),(True,2,0,2,slash,21),
+        (True,1,1,2,slash,21),(True,1,0,1,slash,21),(True,1,0,2,0,21),
+    ):
+        setting(10,day)
+        g.cpu.mem_write(breaks,struct.pack("<HHBB",1000,1,kind,0))
+        g.cpu.mem_write(state+957,bytes([stage]))
+        damage=invert(7,0,actor,None,shape=shape,kind=mode,cut=cut)
+        assert damage==(24 if cut==23 else 22),damage
+    print("MCU1 weapon day: 21->23 cut, DTT, stage, shape, mode and unchanged shared row passed")
 
 start(sdk,reverse=True)
 g=start(None)
@@ -862,7 +964,7 @@ for site in (0x29b8d4,0x27a864):
     g.run(site,until=site+8)
     assert g.cpu.reg_read(arm.UC_ARM_REG_SP)==STACK
 print("All interior hook prologues and stack restoration passed")
-for conflict in (0x57f558,0x2b76d4,0x281f00,0x2e0874,0x38aaf8,0x177500,0x6343c0,0x47b5a0,0x119aa68,0x2b8f98,0x3015f0,*sorted(azure_sites|scatter_sites)):
+for conflict in (0x57f558,0x2b76d4,0x281f00,0x2e0874,0x38aaf8,0x177508,0x6343c0,0x47b5a0,0x119aa68,0x2b8f98,0x3015f0,*sorted(azure_sites|scatter_sites)):
     start(None,conflict=conflict)
 print("SDK last, standalone initialization and incompatible instruction fallback passed")
 

@@ -1,7 +1,7 @@
 """Compare every w11 gate with the Vita dispatcher and the shipped Cursor implementation."""
 from functools import lru_cache
 import itertools
-import os
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -20,10 +20,14 @@ def verify(original):
     assert ftfa in nro.read_bytes()
     data = original.read_bytes()
     assert data[:4] == b"mhf\x1a", "provide the decoded mhfdat.bin"
+    weights = struct.unpack_from("<I", data, 0x65c)[0] + 228 * 11 + 2
+    attacks, = struct.unpack_from("<I", ftfa, 12)
+    assert ftfa[:8] == struct.pack("<4sHH", b"FTFA", 3, 153)
+    assert ftfa[attacks-4:attacks] == b"HZ" + data[weights:weights+2] == b"HZ\x00\x64"
     bank = struct.unpack_from("<I", data, 0x614)[0] + 8 * 11
     count, directory = struct.unpack_from("<II", data, bank)
     assert count == 153
-    m = Machine(Path(os.environ.get("MHFZ_ELF", REPO / "mhfz/eboot.bin.elf")), True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     system, weapon, entry, row_addr, hunter, extension, cb = (
         MEM + n for n in (0x1000, 0x2000, 0x3000, 0x4000, 0x6000, 0x9000, 0xb000)
     )
@@ -143,23 +147,19 @@ def verify(original):
             trace.append(f"0 {condition} {form} {int(stamina >= 150)} {int(ex >= 500)} "
                          f"{charged} {int(allowed)}")
 
-    # Cargo resolves split rlib/rmeta artifacts and target-specific linkers.
-    with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:
-        manifest = Path(temp) / "Cargo.toml"
-        manifest.write_text(f"""
-[package]
-name = "tonfa-probe"
-version = "0.0.0"
-edition = "2024"
-[[bin]]
-name = "probe"
-path = "{(ROOT / 'tests/program.rs').as_posix()}"
-[dependencies]
-mhfz-sdk = {{path = "{(REPO / 'crates/mhfz-sdk').as_posix()}"}}
-mhgu-sdk = {{path = "{(REPO / 'crates/mhgu-sdk').as_posix()}"}}
-""", encoding="utf-8")
-        subprocess.run(["cargo", "run", "--offline", "--manifest-path", manifest],
-                       cwd=REPO, input="\n".join(trace), text=True, check=True)
+    sdk = REPO / "crates/mhfz-sdk/Cargo.toml"
+    out = subprocess.check_output(["cargo", "build", "--locked", "--manifest-path", str(sdk),
+                                   "--message-format=json"], cwd=REPO, text=True)
+    libs = {message["target"]["name"]: Path(f) for message in map(json.loads, out.splitlines())
+            if message.get("target", {}).get("name") in ("mhfz_sdk","mhgu_sdk")
+            for f in message.get("filenames", []) if f.endswith(".rlib")}
+    with tempfile.TemporaryDirectory() as temp:
+        probe = Path(temp) / "check-windows"
+        subprocess.run(["rustc", "--edition=2024", str(ROOT / "tests/program.rs"),
+                        "--extern", f"mhfz_sdk={libs['mhfz_sdk']}", "--extern", f"mhgu_sdk={libs['mhgu_sdk']}",
+                        "-L", f"dependency={libs['mhfz_sdk'].parent / 'deps'}",
+                        "-o", str(probe)], cwd=REPO, check=True)
+        subprocess.run([probe], input="\n".join(trace), text=True, check=True)
     print(f"{active}/{count} actions, {totals[0]} steps, {totals[1]} branches, "
           f"{totals[2]} events; {step_probes} step, {windows} window, "
           f"{delayed_probes} delayed-confirmation and 400 condition probes passed")

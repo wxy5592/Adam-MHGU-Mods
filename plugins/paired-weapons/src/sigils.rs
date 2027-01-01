@@ -252,20 +252,53 @@ unsafe extern "C" fn pair_carve(actor: u32) -> u32 {
         as u32
 }
 
+// Only a matching, in-flight 16C0C8 call can contribute an amount above
+// the signed HDP limit. Nested collisions restore the previous context.
+type HammerContact = (u32, u32, u16, u8);
+static OVERFLOW: Shared<Option<HammerContact>> = Shared::new(None);
+pub(super) static STUN: flavor::hammer::Stun = flavor::hammer::Stun(hammer_stun);
+
+extern "C" fn hammer_stun(actor: u32, hit: u32, serial: u16) -> u8 {
+    OVERFLOW.with(|value| match *value {
+        Some((a, h, s, amount)) if (actor, hit, serial) == (a, h, s) => amount,
+        _ => 0,
+    })
+}
+
 // Vita 816FA71A checks presence, not the rolled parameter. Apply once
 // per GU contact and restore the reusable hit for subsequent targets.
 pub(super) unsafe fn with_stun(actor: u32, hit: u32, run: impl FnOnce() -> u32) -> u32 {
     unsafe {
         let before = get::<i8>(hit, 86);
-        if before < 10
-            || !kind(actor).is_some_and(|w| w <= 18 && enabled(flavor::SIGIL_STUN + u32::from(w)))
-        {
+        if before <= 0 {
             return run();
         }
-        let during = (i16::from(before) * 11 / 10).min(127) as i8;
+        let Some(w) = kind(actor) else { return run() };
+        let sigil = w <= 18 && enabled(flavor::SIGIL_STUN + u32::from(w));
+        let hammer = w == 2 && matches!(hit.wrapping_sub(actor), 12320 | 12504)
+            && mhgu_sdk::weapon::style::selected(2) == Some(20);
+        let day = hammer && enabled(flavor::HAMMER_DAY);
+        if !day && (!sigil || before < 10) {
+            return run();
+        }
+        // 816FA756 and 816FA79E multiply before the one integer conversion.
+        let raw = if hammer && before == 127 && flavor::hammer::Snapshot::finisher(actor, hit) {
+            130
+        } else {
+            before as u16
+        };
+        let amount = raw * if sigil { 11 } else { 10 } * if day { 3 } else { 2 } / 20;
+        let during = amount.min(127) as i8;
+        let serial = get::<u16>(hit, 52);
+        let previous = (hammer && amount > 127).then(|| {
+            OVERFLOW.with(|value| value.replace((actor, hit, serial, amount as u8)))
+        });
         put(hit, 86, during);
         let result = run();
-        if get::<u32>(hit, 12) == actor && get::<i8>(hit, 86) == during {
+        if let Some(previous) = previous {
+            OVERFLOW.with(|value| *value = previous);
+        }
+        if get::<u32>(hit, 12) == actor && get::<u16>(hit, 52) == serial && get::<i8>(hit, 86) == during {
             put(hit, 86, before);
         }
         result
@@ -283,8 +316,17 @@ unsafe fn native(actor: u32, hit: u32, row: u32, flags: u32) -> Option<(u32, u16
         }
         let weapon = kind(actor)?;
         let (group, slot) = action::current(actor);
-        if action::custom_id(group, slot).is_some() {
-            return None;
+        if let Some(state) = action::custom_id(group, slot) {
+            if weapon != 2 {
+                return None;
+            }
+            // Private HDP copies share a GU template. Only the controller
+            // knows the exact Frontier row during this submission.
+            return match (state, flavor::hammer::Snapshot::for_slot(actor, state) >> 16) {
+                (108, 34) => Some((flavor::HAMMER_RISE, 150, 120, true)),
+                (131, 139) => Some((flavor::HAMMER_SWING, 130, 120, true)),
+                _ => None,
+            };
         }
         let obj = get::<u32>(actor, 12696);
         if obj == 0 {

@@ -1,5 +1,8 @@
 //! Drive the w09 table through GU input, playback and native contacts.
-use crate::{ballistics::{self, Kind, Shot}, fx, heat, motion, native, program, read, shell, sound, write};
+use crate::{
+    ballistics::{self, Kind, Shot},
+    fx, heat, motion, native, program, read, shell, sound, write,
+};
 use mhfz_sdk::{
     action::{Cursor, Time},
     combat::{
@@ -10,21 +13,24 @@ use mhfz_sdk::{
     sound::Clock,
     sprint,
 };
+use mhgu_sdk::combat::hit::{HitPolicy, take_deflection};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
-    sync::Shared,
+    combat::melee,
+    hunter,
+    hunter::party::HunterStates,
+    motion::MotionFrame,
     weapon::{
         Element,
         style::{
             ActionRequest, Input, NATIVE_ACTION, PASS,
-            action::{self, Attack, MotionFrame, command::CommandSet, melee},
-            hunter,
+            action::{self, Attack, command::CommandSet},
             input::{
                 DeferredAttack, Pad, PadButton, attack_buttons_pressed, attack_chord_pressed,
                 attack_chord_with_shoulder, attack_combo_pending,
             },
             movement,
-            remote::{self, PeerStates, Roster},
+            remote::{self, Roster},
         },
     },
 };
@@ -86,7 +92,7 @@ struct Battle {
     motion_fx: MotionClock,
     sound: Clock,
     sprint: mhfz_sdk::sprint::Sprint,
-    local: bool,
+    controlled: bool,
     fx_owner: usize,
     flame: fx::Flame,
     alternate_blade_sound: bool,
@@ -142,10 +148,9 @@ struct Battle {
     fired: bool,
 }
 
-static LOCAL: Shared<Option<Battle>> = Shared::new(None);
-static IGNITION_HUD: Shared<Option<IgnitionHud>> = Shared::new(None);
-static PEERS: PeerStates<Battle> = PeerStates::new();
-static DISCHARGE: Shared<Option<(u32, u8, u8)>> = Shared::new(None);
+static BATTLES: HunterStates<Option<Battle>> = HunterStates::new(|| None);
+static IGNITION_HUD: HunterStates<Option<IgnitionHud>> = HunterStates::new(|| None);
+static DISCHARGE: HunterStates<Option<(u8, u8)>> = HunterStates::new(|| None);
 
 #[derive(Clone, Copy)]
 struct IgnitionHud {
@@ -157,8 +162,9 @@ struct IgnitionHud {
 }
 
 pub(super) fn ignition_hud(actor: u32, equipment: u32) -> (bool, f32) {
-    let Some(state) = IGNITION_HUD.with(|state| state.filter(|s| s.owner == (actor, equipment)))
-    else {
+    let Some(state) = IGNITION_HUD.with(actor, |state| {
+        state.filter(|s| s.owner == (actor, equipment))
+    }) else {
         return (false, 1.);
     };
     if state.active > 0. {
@@ -172,7 +178,9 @@ pub(super) fn ignition_hud(actor: u32, equipment: u32) -> (bool, f32) {
 
 pub(super) fn quick_reload_hud(actor: u32, equipment: u32) -> f32 {
     IGNITION_HUD
-        .with(|state| state.filter(|s| s.owner == (actor, equipment)))
+        .with(actor, |state| {
+            state.filter(|s| s.owner == (actor, equipment))
+        })
         .map_or(0., |state| state.quick_reload)
 }
 
@@ -199,7 +207,7 @@ fn local_level_bonus() -> u8 {
 
 impl Battle {
     fn family(&self) -> u32 {
-        let choice = if self.local {
+        let choice = if self.controlled {
             local_family()
         } else if self.peer_sigil_active && self.timer_sync_wait > 0. {
             self.peer_family
@@ -210,7 +218,7 @@ impl Battle {
     }
 
     fn level_bonus(&self) -> u8 {
-        if self.local {
+        if self.controlled {
             local_level_bonus()
         } else if self.peer_sigil_active && self.timer_sync_wait > 0. {
             self.timer_sequence.unwrap_or(0) & 3
@@ -220,7 +228,7 @@ impl Battle {
     }
 
     fn weapon_day(&self) -> bool {
-        if self.local {
+        if self.controlled {
             mhfz_sdk::flavor::enabled(mhfz_sdk::flavor::GL_DAY)
         } else {
             self.peer_day
@@ -228,7 +236,7 @@ impl Battle {
     }
 
     fn replay_shells(&self) -> bool {
-        self.local || self.synced_ammo
+        self.controlled || self.synced_ammo
     }
 
     fn begin(&mut self, state: u8) -> bool {
@@ -236,17 +244,24 @@ impl Battle {
             return false;
         }
         let discharge = matches!(state, 48 | 50 | 73 | 74);
-        let slot = if self.local && matches!(state, 48 | 50) && unsafe { shell::reduced_recoil(self.actor, false) } {
-            if state == 48 { program::SHORT_CHAMBER_LEVEL } else { program::SHORT_CHAMBER_RAISED }
+        let slot = if self.controlled
+            && matches!(state, 48 | 50)
+            && unsafe { shell::reduced_recoil(self.actor, false) }
+        {
+            if state == 48 {
+                program::SHORT_CHAMBER_LEVEL
+            } else {
+                program::SHORT_CHAMBER_RAISED
+            }
         } else {
             state
         };
         if discharge {
-            DISCHARGE.with(|slot| *slot = Some((self.actor, state, self.chambered)));
+            DISCHARGE.with(self.actor, |slot| *slot = Some((state, self.chambered)));
         }
         if !unsafe { action::accept_custom_start(self.actor, slot) } {
             if discharge {
-                DISCHARGE.with(|slot| *slot = None);
+                DISCHARGE.remove(self.actor);
             }
             return false;
         }
@@ -257,8 +272,14 @@ impl Battle {
     // GU 29CF68 decrements this timer. 2F147C consults it separately from
     // ordinary poise (+10288) and evasion (+11072).
     fn resist_impact(&self, frames: f32) {
-        if self.local {
-            unsafe { write(self.actor, 10296, frames.max(read::<f32>(self.actor, 10296))) };
+        if self.controlled {
+            unsafe {
+                write(
+                    self.actor,
+                    10296,
+                    frames.max(read::<f32>(self.actor, 10296)),
+                )
+            };
         }
     }
 
@@ -314,16 +335,20 @@ impl Battle {
                 .take()
                 .filter(|&(action, _)| action == state);
             let fast_ignition = state == program::HEAT_BLADE
-                && if self.local {
+                && if self.controlled {
                     shell::fast_artillery(a)
                 } else {
                     received == Some((state, SKILL_MOTION))
                 };
             self.short_recoil = if matches!(state, 48 | 50) {
-                slot != state || self.local && shell::reduced_recoil(a, false)
+                slot != state || self.controlled && shell::reduced_recoil(a, false)
             } else {
                 (state == 59 || program::high_wyvern(state))
-                    && if self.local { shell::reduced_recoil(a, false) } else { received == Some((state, SKILL_MOTION)) }
+                    && if self.controlled {
+                        shell::reduced_recoil(a, false)
+                    } else {
+                        received == Some((state, SKILL_MOTION))
+                    }
             };
             // Like the short ignition, a boosted melee-only action uses the
             // skill marker rather than replacing the peer's magazine.
@@ -353,7 +378,7 @@ impl Battle {
                 native!(0x2a264c, a, 1);
             }
             native!(0x2a2560, a, 1);
-            if self.local && program::common_hop(state) {
+            if self.controlled && program::common_hop(state) {
                 movement::stamina(a, -150., false);
                 movement::defer_stamina_recovery(a);
                 movement::set_evade_invulnerability(a, GU_EVADE_BASE_FRAMES + evade_bonus_frames(a));
@@ -368,7 +393,7 @@ impl Battle {
                 self.burst_total = rounds.min(program::burst_limit(self.shot_family));
                 self.burst = self.burst_total;
             }
-            if self.local && state == program::SPRINT {
+            if self.controlled && state == program::SPRINT {
                 native!(0x283238, a, 0, 0x1180, 0);
                 native!(0x2e9b7c, a, 2000, 0);
                 movement::steer(a);
@@ -386,7 +411,7 @@ impl Battle {
     fn finish(&mut self) {
         self.cursor = None;
         self.poise = 0.;
-        if self.local {
+        if self.controlled {
             unsafe { native!(0x2b6e5c, self.actor) };
         }
     }
@@ -394,7 +419,7 @@ impl Battle {
     unsafe fn update_muzzle(&mut self, state: Option<u8>, dt: f32, visible: bool) {
         unsafe {
             if self.steam > 0. {
-                self.steam = if self.local {
+                self.steam = if self.controlled {
                     shell::cooldown(self.actor).max(0.)
                 } else {
                     (self.steam - dt).max(0.)
@@ -443,7 +468,7 @@ impl Battle {
             return;
         };
         if step.op == 2 {
-            if !self.local {
+            if !self.controlled {
                 self.cursor = None;
             } else {
                 // Stay on this step if GU defers the native transition.
@@ -496,25 +521,26 @@ impl Battle {
         unsafe {
             if self.replay_shells() {
                 let angle = u8::from(state == 50 || program::high_wyvern(state));
-                // PC +1676/+1688 are padded with zero after 8/4/5 entries.
-                // Bound the count once for power, sharpness and cooldown.
-                let family = self.shot_family;
-                let chambers = self.chambered.min(program::burst_limit(family));
-                ballistics::fire(self.actor, Shot {
-                    kind: if over { Kind::Overload } else { Kind::Wyvern },
-                    family,
-                    weapon_day: self.weapon_day(),
-                    level_bonus: self.level_bonus(),
-                    angle,
-                    chambers,
-                    rounds: 1,
-                    primed: false,
-                    heat_blade: self.heat_blade > 0.,
-                }, self.local, (Element::NONE, 0), &mut self.afterblasts);
-                let duration = program::fire_cooldown(family, chambers, over);
+                ballistics::fire(
+                    self.actor,
+                    Shot {
+                        family: self.shot_family, level_bonus: self.level_bonus(), weapon_day: self.weapon_day(),
+                        kind: if over { Kind::Overload } else { Kind::Wyvern },
+                        angle,
+                        chambers: self.chambered.min(program::burst_limit(self.shot_family)),
+                        rounds: 1,
+                        primed: false,
+                        heat_blade: self.heat_blade > 0.,
+                    },
+                    self.controlled,
+                    (Element::NONE, 0),
+                    &mut self.afterblasts,
+                );
+                let duration =
+                    program::fire_cooldown(self.shot_family, self.chambered.min(program::burst_limit(self.shot_family)), over);
                 shell::set_wyvern_cooldown(self.actor, duration);
             }
-            if self.local && !over {
+            if self.controlled && !over {
                 crate::sound::PAD.play(self.actor, 2);
                 mhfz_sdk::feedback::camera(self.actor, 2);
             }
@@ -659,7 +685,7 @@ impl Battle {
                 } else {
                     1
                 };
-                let rounds = if self.local {
+                let rounds = if self.controlled {
                     shell::consume(actor, rounds)
                 } else {
                     shell::sync_ammo(actor, self.burst - rounds);
@@ -669,21 +695,33 @@ impl Battle {
                     self.burst = 0;
                     break;
                 }
-                let element = if ignited { ballistics::weapon_element(actor) } else { (Element::NONE, 0) };
-                ballistics::fire(actor, Shot {
-                    kind: if ignited { Kind::IgnitedBurst } else { Kind::Burst },
-                    family: self.shot_family,
-                    weapon_day: self.weapon_day(),
-                    level_bonus: self.level_bonus(),
-                    angle: if ignited { 2 } else { 0 },
-                    chambers: 0,
-                    rounds,
-                    primed: false,
-                    heat_blade: self.heat_blade > 0.,
-                }, self.local, element, &mut self.afterblasts);
+                let element = if ignited {
+                    ballistics::weapon_element(actor)
+                } else {
+                    (Element::NONE, 0)
+                };
+                ballistics::fire(
+                    actor,
+                    Shot {
+                        family: self.shot_family, level_bonus: self.level_bonus(), weapon_day: self.weapon_day(),
+                        kind: if ignited {
+                            Kind::IgnitedBurst
+                        } else {
+                            Kind::Burst
+                        },
+                        angle: if ignited { 2 } else { 0 },
+                        chambers: 0,
+                        rounds,
+                        primed: false,
+                        heat_blade: self.heat_blade > 0.,
+                    },
+                    self.controlled,
+                    element,
+                    &mut self.afterblasts,
+                );
                 fx::shell_flash(actor, self.shot_family, ignited.then_some(element.0));
                 if !simultaneous || !self.fired {
-                    if self.local {
+                    if self.controlled {
                         crate::sound::PAD.play(actor, 1);
                     }
                     sound::full_burst(actor);
@@ -729,21 +767,21 @@ impl Battle {
                     2 => {
                         native!(0x2a2560, actor, u32::from(value != 0));
                     }
-                    3 | 4 if self.local => {
+                    3 | 4 if self.controlled => {
                         self.poise = if kind == 3 { span } else { f32::INFINITY };
                         let initial = if kind == 3 { span } else { 4. };
                         write(actor, 10288, read::<f32>(actor, 10288).max(initial));
                     }
                     5 => self.resist_impact(span),
-                    6 if self.local => movement::set_evade_invulnerability(actor, span),
-                    7 if self.local => {
+                    6 if self.controlled => movement::set_evade_invulnerability(actor, span),
+                    7 if self.controlled => {
                         movement::set_evade_invulnerability(
                             actor,
                             (GU_EVADE_BASE_FRAMES + evade_bonus_frames(actor) - late).max(0.),
                         );
                         movement::record_drawn_evade(actor, movement::DrawnEvade::LanceHop);
                     }
-                    9 if self.local => {
+                    9 if self.controlled => {
                         movement::stamina(actor, -150., false);
                         movement::defer_stamina_recovery(actor);
                     }
@@ -762,8 +800,8 @@ impl Battle {
                                 flags |= Attack::AFFINITY | Attack::PUNISHING_DRAW;
                             }
                             let boosted = matches!(value, 70 | 150)
-                                && if self.local { blade_sigil(state) } else { self.peer_blade_sigil };
-                            let submitted = Attack {
+                                && if self.controlled { blade_sigil(state) } else { self.peer_blade_sigil };
+                            let attack = Attack {
                                 template: 1,
                                 power: if boosted { row.power * 3 / 2 } else { row.power },
                                 delay: window.delay,
@@ -771,11 +809,10 @@ impl Battle {
                                 flags,
                                 shape: 0,
                                 no_sharpness_cost: u32::from(heat_blade),
-                            }
-                            .submit_with_hitstop(
-                                actor,
-                                mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
-                            );
+                            };
+                            let policy = HitPolicy::DEFAULT
+                                .hitstop(mhfz_sdk::combat::attacker_hitstop(row.source_hitstop));
+                            let submitted = policy.submit(actor, &attack);
                             if submitted && boosted {
                                 mhfz_sdk::flavor::sigil_flash(actor);
                             }
@@ -821,19 +858,27 @@ impl Battle {
                         if replay_shells && self.rounds == 0 {
                             continue;
                         }
-                        let element = if charged { ballistics::weapon_element(actor) } else { (Element::NONE, 0) };
+                        let element = if charged {
+                            ballistics::weapon_element(actor)
+                        } else {
+                            (Element::NONE, 0)
+                        };
                         if replay_shells {
-                            ballistics::fire(actor, Shot {
-                                kind: if charged { Kind::Charged } else { Kind::Normal },
-                                family: self.shot_family,
-                                weapon_day: self.weapon_day(),
-                                level_bonus: self.level_bonus(),
-                                angle: if charged { 2 } else { 0 },
-                                chambers: 0,
-                                rounds: 1,
-                                primed: self.quick_reload > 0.,
-                                heat_blade: self.heat_blade > 0.,
-                            }, self.local, element, &mut self.afterblasts);
+                            ballistics::fire(
+                                actor,
+                                Shot {
+                        family: self.shot_family, level_bonus: self.level_bonus(), weapon_day: self.weapon_day(),
+                                    kind: if charged { Kind::Charged } else { Kind::Normal },
+                                    angle: if charged { 2 } else { 0 },
+                                    chambers: 0,
+                                    rounds: 1,
+                                    primed: self.quick_reload > 0.,
+                                    heat_blade: self.heat_blade > 0.,
+                                },
+                                self.controlled,
+                                element,
+                                &mut self.afterblasts,
+                            );
                             self.rounds = 0;
                             self.quick_reload = 0.;
                         }
@@ -844,8 +889,8 @@ impl Battle {
                     }
                     19 => self.vent(),
                     20 => self.wyvern_fire(state),
-                    21 if self.local => mhfz_sdk::feedback::camera(actor, value),
-                    22 if self.local => crate::sound::PAD.play(actor, value),
+                    21 if self.controlled => mhfz_sdk::feedback::camera(actor, value),
+                    22 if self.controlled => crate::sound::PAD.play(actor, value),
                     23 if self.heat_blade > 0. => {
                         let row = self.flame.start(actor, self.fx_owner);
                         sound::blade(actor, row, &mut self.alternate_blade_sound);
@@ -1068,10 +1113,7 @@ impl Battle {
                 .pending_action()
                 .or(self.pending_transition.map(|pending| pending.destination))
                 .is_some_and(|dest| program::shell_cancels_recoil(state, dest));
-            if unsafe { melee::take_deflection(actor) }
-                && !queued_shell
-                && self.begin(program::RECOIL)
-            {
+            if unsafe { take_deflection(actor) } && !queued_shell && self.begin(program::RECOIL) {
                 unsafe { melee::clear_hitstop(actor) };
                 return;
             }
@@ -1193,7 +1235,7 @@ impl Battle {
             }
         }
         let cursor = self.cursor.as_mut().unwrap();
-        if self.local && self.poise > 0. {
+        if self.controlled && self.poise > 0. {
             unsafe { write(actor, 10288, read::<f32>(actor, 10288).max(4.)) };
         }
         let awaiting_attack = self.attack_press.is_some_and(|press| {
@@ -1415,6 +1457,9 @@ impl Battle {
     // Keep 11 bits at four frames for ignition. Only the peer's visual steam
     // clock uses 16-frame units, leaving two bits for the family override.
     fn sync_timers(&mut self, elapsed: f32) {
+        if self.fx_owner != 0 {
+            return;
+        }
         let bonus = local_level_bonus();
         let family = local_family();
         let flags = u8::from(self.heat_blade > 0.) | (u8::from(self.steam > 0.) << 1)
@@ -1427,13 +1472,18 @@ impl Battle {
         self.timer_sync_wait = 60.;
         // Reserve the low two bits for sigil 81. The forward delta stays
         // within 1..=7 even across a tier change and sequence rollover.
-        let sequence = ((self.timer_sequence.unwrap_or(0) + 4) & 60) | bonus;
+        // The local controller can retire and restart while peers still
+        // retain the previous packet. Keep the sender counter across exits.
+        use core::sync::atomic::{AtomicU8, Ordering};
+        static TX: AtomicU8 = AtomicU8::new(0);
+        let sequence = ((TX.load(Ordering::Relaxed) + 4) & 60) | bonus;
         let units = |frames: f32| (frames.max(0.) as u32).div_ceil(4);
         let payload = (u32::from(sequence) << 21)
             | (units(self.steam).div_ceil(4).min(255) << 13)
             | (u32::from(family) << 11)
             | units(self.heat_blade).min(2047);
         if remote::send_position_event(crate::STYLE_ID, self.actor, payload) {
+            TX.store(sequence, Ordering::Relaxed);
             self.timer_sequence = Some(sequence);
         }
     }
@@ -1444,7 +1494,7 @@ impl Battle {
         unsafe {
             fx::ignition(self.actor);
             sound::ignition(self.actor);
-            if self.local {
+            if self.controlled {
                 heat::lock(self.actor);
                 sound::PAD.play(self.actor, 0);
             }
@@ -1452,6 +1502,9 @@ impl Battle {
     }
 
     fn publish_hud(&self) {
+        if self.fx_owner != 0 {
+            return;
+        }
         let hud = IgnitionHud {
             owner: (self.actor, self.equipment),
             active: self.heat_blade,
@@ -1459,7 +1512,7 @@ impl Battle {
             cooldown_total: self.ignition_cooldown_total,
             quick_reload: self.quick_reload,
         };
-        IGNITION_HUD.with(|current| *current = Some(hud));
+        IGNITION_HUD.with(self.actor, |current| *current = Some(hud));
     }
 
     fn tick_ignition(&mut self, dt: f32) {
@@ -1472,7 +1525,7 @@ impl Battle {
         let cooling_time = (dt - self.heat_blade).max(0.);
         if self.heat_blade > 0. && dt >= self.heat_blade {
             self.ignition_cooldown = program::timer(program::IGNITION_COOLDOWN);
-            if self.local {
+            if self.controlled {
                 unsafe {
                     heat::unlock(self.actor, true);
                     if shell::fast_artillery(self.actor) {
@@ -1692,7 +1745,9 @@ unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32, level_bonu
             shape: shape.as_raw(),
             no_sharpness_cost: 1,
         };
-        if followup.submit_with_hitstop(actor, mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
+        if HitPolicy::DEFAULT
+            .hitstop(mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
+            .submit(actor, &followup)
         {
             let contact = actor + melee::BLADE_CONTACT_OFFSETS[1];
             if read::<i16>(contact, 144) < 100 {
@@ -1886,7 +1941,7 @@ pub(super) unsafe extern "C" fn guard_policy(
     let Some(state) = action::custom_id(current.0, current.1) else {
         return Decision::Native;
     };
-    let open = LOCAL.try_with(|saved| {
+    let open = BATTLES.try_with(actor, |saved| {
         saved
             .as_ref()
             .filter(|b| b.actor == actor)
@@ -1909,14 +1964,23 @@ pub(super) unsafe extern "C" fn guard_policy(
     Decision::InPlace
 }
 
-unsafe fn with_local<T>(actor: u32, visit: impl FnOnce(&mut Battle) -> T) -> Option<T> {
-    LOCAL.try_with(|saved| unsafe {
+unsafe fn with_controlled<T>(actor: u32, visit: impl FnOnce(&mut Battle) -> T) -> Option<T> {
+    BATTLES.try_with(actor, |saved| unsafe {
         let equipment = read(actor, 5060);
-        if saved.as_ref().is_none_or(|b| (b.actor, b.equipment) != (actor, equipment)) {
+        if saved
+            .as_ref()
+            .is_none_or(|b| (b.actor, b.equipment) != (actor, equipment))
+        {
             if let Some(old) = saved.as_ref() {
                 heat::unlock(if old.actor == actor { actor } else { 0 }, false);
             }
-            *saved = Some(Battle { actor, equipment, local: true, ..Battle::default() });
+            *saved = Some(Battle {
+                actor,
+                equipment,
+                controlled: true,
+                fx_owner: mhfz_sdk::weapon::effect_bank(actor),
+                ..Battle::default()
+            });
         }
         let battle = saved.as_mut().unwrap();
         let result = visit(battle);
@@ -1927,7 +1991,7 @@ unsafe fn with_local<T>(actor: u32, visit: impl FnOnce(&mut Battle) -> T) -> Opt
 
 pub(super) unsafe fn dragon_breath(actor: u32, duration: f32) {
     unsafe {
-        with_local(actor, |battle| {
+        with_controlled(actor, |battle| {
             battle.breath_lock = duration;
             heat::set_breath(actor, duration);
             battle.ignite();
@@ -1940,7 +2004,7 @@ pub(super) unsafe fn dragon_breath(actor: u32, duration: f32) {
 
 pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
     let handled = unsafe {
-        with_local(actor, |battle| {
+        with_controlled(actor, |battle| {
             let handled = battle.tick(input);
             battle.sync_timers(read::<f32>(actor, 28));
             handled
@@ -1950,14 +2014,15 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
 }
 
 pub(super) unsafe extern "C" fn suspend(actor: u32) {
-    LOCAL.try_with(|saved| {
+    BATTLES.try_with(actor, |saved| {
         if let Some(b) = saved {
             b.flame.stop();
             b.muzzle.stop();
             *b = Battle {
                 actor: b.actor,
                 equipment: b.equipment,
-                local: true,
+                fx_owner: b.fx_owner,
+                controlled: true,
                 area: b.area,
                 heat_blade: b.heat_blade,
                 breath_lock: b.breath_lock,
@@ -1973,7 +2038,7 @@ pub(super) unsafe extern "C" fn suspend(actor: u32) {
             };
         }
     });
-    DISCHARGE.with(|active| *active = None);
+    DISCHARGE.remove(actor);
     unsafe { heat::unlock(actor, false) };
 }
 
@@ -1981,8 +2046,11 @@ pub(super) unsafe extern "C" fn resume(actor: u32, _peer: bool, _value: u16) -> 
     // A suspended ignition leaves sharpness available to the next owner.
     // Reacquire it only for the same weapon, using its current edge as the baseline.
     let equipment = unsafe { read(actor, 5060) };
-    LOCAL.try_with(|saved| {
-        if let Some(b) = saved.as_ref().filter(|b| b.actor == actor && b.equipment == equipment) {
+    BATTLES.try_with(actor, |saved| {
+        if let Some(b) = saved
+            .as_ref()
+            .filter(|b| b.actor == actor && b.equipment == equipment)
+        {
             if b.heat_blade > 0. {
                 unsafe { heat::lock(actor) };
             }
@@ -1995,11 +2063,14 @@ pub(super) unsafe extern "C" fn resume(actor: u32, _peer: bool, _value: u16) -> 
 }
 
 pub(super) unsafe extern "C" fn exit(actor: u32, reason: ExitReason) {
-    LOCAL.try_with(|saved| *saved = None);
-    let owner = if reason == ExitReason::Retired { 0 } else { actor };
-    unsafe { heat::unlock(owner, false) };
-    IGNITION_HUD.with(|hud| *hud = None);
-    DISCHARGE.with(|active| *active = None);
+    BATTLES.remove(actor);
+    if reason == ExitReason::Retired {
+        heat::retire(actor);
+    } else {
+        unsafe { heat::unlock(actor, false) };
+    }
+    IGNITION_HUD.remove(actor);
+    DISCHARGE.remove(actor);
 }
 
 pub unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {
@@ -2037,11 +2108,15 @@ unsafe extern "C" fn encode_state(actor: u32) -> u8 {
     match action::custom_id(group, slot).map(program::source_state) {
         Some(state) if blade_sigil(state) => SKILL_MOTION,
         Some(program::HEAT_BLADE) if unsafe { shell::fast_artillery(actor) } => SKILL_MOTION,
-        Some(state) if (state == 59 || program::high_wyvern(state))
-            && unsafe { shell::reduced_recoil(actor, false) } => SKILL_MOTION,
-        Some(state @ (48 | 50 | 73 | 74)) => DISCHARGE.with(|slot| {
-            slot.filter(|&(owner, action, _)| owner == actor && action == state)
-                .map_or(u8::MAX, |(_, _, count)| count.saturating_sub(1))
+        Some(state)
+            if (state == 59 || program::high_wyvern(state))
+                && unsafe { shell::reduced_recoil(actor, false) } =>
+        {
+            SKILL_MOTION
+        }
+        Some(state @ (48 | 50 | 73 | 74)) => DISCHARGE.with(actor, |slot| {
+            slot.filter(|&(action, _)| action == state)
+                .map_or(u8::MAX, |(_, count)| count.saturating_sub(1))
         }),
         // A dry full burst takes state 32, leaving zero free for the eighth
         // shell in the three-bit payload. Non-burst actions need only the
@@ -2065,7 +2140,7 @@ unsafe extern "C" fn decode_state(actor: u32, value: u8) {
             return;
         };
         let value = if matches!(state, 30 | 31) && value == 0 { 8 } else { value };
-        PEERS.update(index, actor, |saved, _| {
+        BATTLES.update_peer(index, actor, |saved, _| {
             let battle = saved.get_or_insert_with(|| Battle {
                 actor,
                 fx_owner: index + 1,
@@ -2079,20 +2154,34 @@ unsafe extern "C" fn decode_state(actor: u32, value: u8) {
 
 pub(super) extern "C" fn receive_timers(event: &remote::PositionEvent) {
     let actor = event.actor;
-    let Some(index) = (unsafe { Roster::current() }).and_then(|r| r.peer_index(actor)) else { return };
+    let Some(index) = (unsafe { Roster::current() }).and_then(|r| r.peer_index(actor)) else {
+        return;
+    };
     let sequence = (event.payload >> 21) as u8;
-    PEERS.update(index, actor, |saved, _| {
-        let battle = saved.get_or_insert_with(|| Battle { actor, fx_owner: index + 1, ..Battle::default() });
-        if battle.timer_sync_wait > 0. && battle.timer_sequence.is_some_and(|last| {
-            !matches!(sequence.wrapping_sub(last) & 63, 1..=31)
-        }) { return; }
+    BATTLES.update_peer(index, actor, |saved, _| {
+        let battle = saved.get_or_insert_with(|| Battle {
+            actor,
+            fx_owner: index + 1,
+            ..Battle::default()
+        });
+        if battle.timer_sync_wait > 0.
+            && battle
+                .timer_sequence
+                .is_some_and(|last| !matches!(sequence.wrapping_sub(last) & 63, 1..=31))
+        {
+            return;
+        }
         battle.timer_sequence = Some(sequence);
         battle.timer_sync_wait = 240.;
         let heat = 4. * (event.payload & 2047) as f32;
         battle.peer_family = ((event.payload >> 11) & 3) as u8;
         let steam = 16. * ((event.payload >> 13) & 255) as f32;
-        if battle.heat_blade > 0. && heat == 0. { battle.flame.stop(); }
-        if battle.steam > 0. && steam == 0. { battle.muzzle.stop(); }
+        if battle.heat_blade > 0. && heat == 0. {
+            battle.flame.stop();
+        }
+        if battle.steam > 0. && steam == 0. {
+            battle.muzzle.stop();
+        }
         battle.heat_blade = heat;
         battle.steam = steam;
     });
@@ -2104,18 +2193,20 @@ pub(super) static POSITION: remote::PositionState = remote::PositionState {
 };
 
 unsafe extern "C" fn encode_windup(actor: u32) -> remote::PositionSample {
-    let value = LOCAL.try_with(|saved| {
-        let battle = saved.as_ref().filter(|b| b.actor == actor)?;
-        let cursor = battle.cursor.as_ref()?;
-        if cursor.time.step != 1 {
-            return None;
-        }
-        match cursor.state {
-            3 | 37 | 38 => Some((20 + battle.aim / 5) as u8),
-            47 | 49 => battle.chambered.checked_sub(1),
-            _ => None,
-        }
-    }).flatten();
+    let value = BATTLES
+        .try_with(actor, |saved| {
+            let battle = saved.as_ref().filter(|b| b.actor == actor)?;
+            let cursor = battle.cursor.as_ref()?;
+            if cursor.time.step != 1 {
+                return None;
+            }
+            match cursor.state {
+                3 | 37 | 38 => Some((20 + battle.aim / 5) as u8),
+                47 | 49 => battle.chambered.checked_sub(1),
+                _ => None,
+            }
+        })
+        .flatten();
     // Angle snapshots need all seven action bits. Leave those untouched.
     // Other packets can carry the independently revisioned weapon flag.
     let weapon = if value.is_some_and(|v| v > 7) {
@@ -2130,7 +2221,7 @@ unsafe extern "C" fn encode_windup(actor: u32) -> remote::PositionSample {
 unsafe extern "C" fn decode_windup(actor: u32, sample: remote::PositionSample) {
     let Some(index) = (unsafe { Roster::current() }).and_then(|r| r.peer_index(actor)) else { return };
     if sample.weapon <= 3 {
-        PEERS.update(index, actor, |saved, _| {
+        BATTLES.update_peer(index, actor, |saved, _| {
             let battle = saved.get_or_insert_with(|| Battle {
                 actor, fx_owner: index + 1, ..Battle::default()
             });
@@ -2139,7 +2230,9 @@ unsafe extern "C" fn decode_windup(actor: u32, sample: remote::PositionSample) {
         });
     }
     let (group, slot) = unsafe { action::current(actor) };
-    let Some(state) = action::custom_id(group, slot) else { return };
+    let Some(state) = action::custom_id(group, slot) else {
+        return;
+    };
     let valid = match state {
         3 => sample.action <= 40,
         37 => sample.action <= 20,
@@ -2147,8 +2240,8 @@ unsafe extern "C" fn decode_windup(actor: u32, sample: remote::PositionSample) {
         47 | 49 => sample.action <= 7,
         _ => false,
     };
-    if valid {
-        PEERS.update(index, actor, |saved, _| {
+    if valid && let Some(index) = unsafe { Roster::current() }.and_then(|r| r.peer_index(actor)) {
+        BATTLES.update_peer(index, actor, |saved, _| {
             if let Some(battle) = saved {
                 battle.received_windup = Some((state, sample.action));
             }
@@ -2169,7 +2262,7 @@ pub(super) fn reset_peers() {
     // A new quest can reuse both the roster slot and actor address while
     // the previous hunter still had a delayed blast pending.
     for index in 0..remote::PLAYER_COUNT {
-        PEERS.update(index, 0, |_, _| {});
+        BATTLES.update_peer(index, 0, |_, _| {});
     }
 }
 
@@ -2185,7 +2278,7 @@ unsafe extern "C" fn peer(actor: u32, state: u8) {
         {
             return;
         }
-        PEERS.update(index, actor, |state_slot, _| {
+        BATTLES.update_peer(index, actor, |state_slot, _| {
             let battle = state_slot.get_or_insert_with(|| Battle {
                 actor,
                 fx_owner: index + 1,
@@ -2218,7 +2311,7 @@ unsafe extern "C" fn peer(actor: u32, state: u8) {
 
 unsafe extern "C" fn observe(local: u32) {
     unsafe {
-        PEERS.visit_live(crate::WEAPON, |_, actor, battle| {
+        BATTLES.visit_peers(crate::WEAPON, |_, actor, battle| {
             let elapsed = read::<f32>(actor, 28).max(0.);
             battle.timer_sync_wait -= elapsed;
             battle.tick_ignition(elapsed);

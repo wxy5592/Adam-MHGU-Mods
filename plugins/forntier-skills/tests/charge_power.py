@@ -33,7 +33,7 @@ def verify(g):
         calls.append((g.half(c+56), g.half(c+80)))
         return 42
 
-    g.stub(g.trampolines[0x176AD0], dispatch)
+    g.stub(g.skill_resume, dispatch)
 
     def check(c, add, multiplier):
         power = g.half(c+56)
@@ -41,7 +41,7 @@ def verify(g):
         amount = g.half(c+80)
         expected = (power + add, int(amount * multiplier))
         for _ in range(2):
-            assert g.run(0x176AD0, g.collision, c, g.enemy, 0, 0, 0, 0, 0) == 42
+            assert g.run(g.skill_contact, g.collision, c, g.enemy, 0, 0, 0, 0, 0) == 42
             assert calls == [expected], (weapon, row, power, expected, calls)
             calls.clear()
             assert old == bytes(g.cpu.mem_read(c, 184))
@@ -171,16 +171,55 @@ def native_gs(g):
     write(g, a + 9478, "4H", 16, 1, 800, 0)
     write(g, g.eq + 1236, "B", 0)
     g.run(0x1687A8, h)
-    g.stub(g.trampolines[0x176AD0], lambda manager, c, *_: g.half(c+56))
+    g.stub(g.skill_resume, lambda manager, c, *_: g.half(c+56))
     for i, power, add in ((1, 48, 0), (4, 100, 15), (1, 48, 0)):
         row = data + 16 + i*56
         write(g, row, "10H", 34, 10, power, 0, 1, 30, 2, 0, 2, 0)
         write(g, row + 40, "ff", 1., 1.)
         g.run(0x2B7240, a, 0, i, 0)
         assert g.half(h+56) == power, (i, g.half(h+56))
-        observed = g.run(0x176AD0, g.collision, h, g.enemy, 0, 0, 0, 0, 0)
+        observed = g.run(g.skill_contact, g.collision, h, g.enemy, 0, 0, 0, 0, 0)
         assert observed == power + add and g.half(h+56) == power, (i, observed)
     print("E456 GU GS HDP lookup and native attack creation passed")
+
+
+def hammer(sdk):
+    from verify_hiden_hammer import snapshot
+    from verify_skills import start
+    from verify_levels import select
+    g = start(sdk)
+    lion.prepare(g)
+    snapshot(g)
+    a, h = g.actor, g.actor + 12320
+    write(g, g.eq + 1236, "B", 2)
+    g.cpu.mem_write(h, bytes(184))
+    g.put(h + 12, a)
+    g.put(h + 48, 0x20)
+    write(g, h + 52, "H2xHB", 16, 70, 1)
+    g.put(h + 72, 16)
+    write(g, h + 80, "H", 37)
+    write(g, h + 109, "B", 1)
+    values = []
+    g.stub(g.skill_resume, lambda _, c, *_args: values.append((g.half(c + 56), g.half(c + 80))) or 42)
+    for level in (1, 2):
+        select(g, "蓄力威力提升", f"蓄力威力提升+{level}")
+        for first, second, rows in (
+            (4, 6, (8, 10, 116)), (1, 2, (9, 13, 14, 148)), (9, 14, (11,)),
+            (7, 10, (200, 259)), (3, 4, (12, 123, 215, 217)), (5, 8, (15,)),
+            (5, 7, (199, 258)), (8, 12, (149, 219)), (2, 3, (214, 218)),
+            (3, 5, (216,)), (0, 0, (0, 32, 34, 139)),
+        ):
+            for row in rows:
+                state = {216: 43, 258: 143, 259: 144}.get(row, 7)
+                g.hammer_view = (row << 16) | (44 if state >= 43 else state + 1)
+                capture(g, h, row, state)
+                g.hammer_view = 0
+                g.run(g.skill_contact, g.collision, h, g.enemy, 0, 0, 0, 0, 0)
+                expected = (70 + (first if level == 1 else second),
+                            (38 if level == 1 else 40) if first else 37)
+                assert values.pop() == expected, (level, row, expected)
+                assert (g.half(h + 56), g.half(h + 80)) == (70, 37)
+    print("PASS E455/456 w02: 22 SDT rows, all finishers, unlisted attacks and restoration")
 
 
 def matrix(sdk, paired, recomp):
@@ -191,6 +230,7 @@ def matrix(sdk, paired, recomp):
         capture(vm, hit, 4)
 
     native_gs(start(sdk))
+    hammer(sdk)
     for reverse in (False, True):
         g = start(sdk, reverse=reverse)
         kenshin.settlement(g, before=charged, charged=True)

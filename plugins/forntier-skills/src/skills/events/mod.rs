@@ -4,15 +4,18 @@ use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod ailment;
+pub(super) mod ammo;
 mod blade;
 mod bow;
 mod contact;
+pub(crate) use contact::hammer_contact;
 mod guard;
 mod hooks;
 mod hunter;
+mod monster_compat;
 pub(super) mod party;
 mod player;
-mod rates;
+pub(super) mod rates;
 mod stats;
 pub(super) mod utilities;
 
@@ -65,6 +68,11 @@ pub(super) enum Source {
     BowCoating,
     MelodyThreshold,
     DrawnTravel,
+    StaminaCap,
+    Hunger,
+    StaminaHud,
+    AmmoLoad,
+    BowSnapshot,
 }
 
 impl Source {
@@ -126,7 +134,18 @@ pub(super) enum Event<'a> {
         source: Source,
         rank: &'a Cell<u8>,
     },
+    HunterRule {
+        actor: u32,
+        skill: u32,
+        caller: u32,
+        object: u32,
+        result: &'a Cell<Option<u32>>,
+    },
+    CounterStrike { actor: u32 },
+    BlastHit { contact: u32, target: u32, prior: i16 },
     EquipmentSkill {
+        actor: u32,
+        rank: &'a Cell<u32>,
         calc: u32,
         skill: u32,
         detail_record: Option<u32>,
@@ -161,6 +180,7 @@ pub(super) enum Event<'a> {
         rate: &'a rates::Rate,
     },
     HealthLoss { actor: u32, route: u32, cancel: &'a Protection },
+    ChipLost { actor: u32 },
     GuardChip { actor: u32, cancel: &'a Protection },
     LanceStep {
         actor: u32,
@@ -238,6 +258,15 @@ pub(super) enum Event<'a> {
         actor: u32,
         cost: &'a Cell<u16>,
     },
+    StaminaHud {
+        actor: u32,
+        dash: &'a Protection,
+    },
+    StaminaCapLoss {
+        actor: u32,
+        source: Source,
+        waive: &'a Protection,
+    },
     StaminaLoss {
         actor: u32,
         caller: u32,
@@ -267,6 +296,16 @@ pub(super) enum Event<'a> {
         evade_cost: &'a Cell<Option<u16>>,
         grant: &'a Protection,
     },
+    AmmoSave {
+        actor: u32,
+        item: u32,
+        roll: u32,
+        grant: &'a Protection,
+    },
+    BowChargeTime {
+        actor: u32,
+        shorten: &'a Protection,
+    },
     ChargeSkill {
         actor: u32,
         focus: &'a Protection,
@@ -292,6 +331,7 @@ pub(super) enum Event<'a> {
         bonus: &'a Cell<u8>,
     },
     PhysicalRow {
+        adapt: &'a Cell<Option<super::adapt::Rule>>,
         precise: &'a Protection,
         hit: Hit,
         bonus: &'a Cell<u8>,
@@ -301,7 +341,9 @@ pub(super) enum Event<'a> {
         value: &'a Cell<i16>,
         attack: &'a Cell<i32>,
     },
+    Dealt { hit: Hit, amount: u16 },
     DamageTotal {
+        observe: &'a Protection,
         hit: Hit,
         bonus: &'a Cell<u16>,
     },
@@ -312,6 +354,7 @@ pub(super) enum Event<'a> {
     },
     BeforeStrike {
         contact: u32,
+        independent_elements: bool,
         merge_followup: &'a Cell<bool>,
         status_phial: bool,
         motion_add: &'a Cell<u16>,
@@ -344,6 +387,7 @@ pub(super) enum Event<'a> {
         protection: &'a Protection,
     },
     DamageSettled {
+        lost_hp: bool,
         actor: u32,
         kind: u8,
         protected: bool,
@@ -371,16 +415,17 @@ impl Event<'_> {
     fn source(self) -> Source {
         match self {
             Self::Stun { .. } => Source::Stun,
-            Self::HunterSkill { .. } => Source::Resistance,
+            Self::HunterRule { .. } | Self::HunterSkill { .. } => Source::Resistance,
             Self::Defense { source, .. } => source,
             Self::EquipmentSkill { .. } => Source::Equipment,
             Self::SharpnessLoss { .. } => Source::Sharpness,
-            Self::FollowUp { .. } => Source::Contact,
+            Self::BlastHit { .. } | Self::CounterStrike { .. } | Self::FollowUp { .. } => Source::Contact,
             Self::BladeSkill { .. } | Self::ItemSpeed { .. } => Source::Resistance,
             Self::MotionRate { .. } => Source::MotionRate,
             Self::DrawnTravel { .. } => Source::DrawnTravel,
-            Self::HealthLoss { .. } | Self::Lethal { .. } | Self::GuardChip { .. } => Source::Health,
+            Self::ChipLost { .. } | Self::HealthLoss { .. } | Self::Lethal { .. } | Self::GuardChip { .. } => Source::Health,
             Self::LanceStep { .. } => Source::LanceStep,
+            Self::BowCharge { caller: 0x11b4ec4, .. } => Source::BowSnapshot,
             Self::BowCharge { .. } => Source::BowCharge,
             Self::BowCoating { .. } => Source::BowCoating,
             Self::MelodyThreshold { .. } => Source::MelodyThreshold,
@@ -392,6 +437,7 @@ impl Event<'_> {
             Self::EvadeThreshold { .. } => Source::EvadeThreshold,
             Self::RecoverySkill { .. }
             | Self::StaminaSkill { .. }
+            | Self::BowChargeTime { .. }
             | Self::ChargeSkill { .. }
             | Self::EvadeDistance { .. }
             | Self::FocusOne { .. }
@@ -399,10 +445,12 @@ impl Event<'_> {
             | Self::EvasionOne { .. }
             | Self::Evasion { .. } => Source::Resistance,
             Self::PositiveCritical { .. } => Source::Critical,
+            Self::AmmoSave { .. } => Source::AmmoLoad,
+            Self::StaminaHud { .. } => Source::StaminaHud,
             Self::StaminaLoss { .. } => Source::StaminaLoss,
             Self::SlashGauge { .. } => Source::SlashGauge,
             Self::GreatCharge { .. } => Source::GreatCharge,
-            Self::Spirit { source, .. } => source,
+            Self::Spirit { source, .. } | Self::StaminaCapLoss { source, .. } => source,
             Self::GuardCost { .. } => Source::GuardCost,
             Self::Guard { dual: false, .. } => Source::Guard,
             Self::Guard { dual: true, .. } | Self::ValorSheathe { .. } => Source::Valor,
@@ -420,7 +468,7 @@ impl Event<'_> {
             Self::ElementRow { .. } => Source::ElementRow,
             Self::PhysicalRow { .. } => Source::PhysicalRow,
             Self::ShotValue { .. } => Source::ShotRow,
-            Self::DamageTotal { .. } => Source::DamageTotal,
+            Self::Dealt { .. } | Self::DamageTotal { .. } => Source::DamageTotal,
             Self::StatusValue { .. } | Self::Stats { .. } => Source::Stats,
         }
     }
@@ -470,6 +518,7 @@ impl Subscription {
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static READY: AtomicU64 = AtomicU64::new(0);
+static PENDING: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn ready() -> u64 {
     READY.load(Ordering::Acquire)
@@ -482,8 +531,17 @@ fn subscriptions() -> impl Iterator<Item = (usize, &'static Subscription)> {
         .filter_map(|(i, s)| Some((i, s.events.as_ref()?)))
 }
 
+// Only after the private counter geometry has produced a real GU submission.
+pub(super) unsafe fn counter_strike(actor: u32) {
+    unsafe { emit(Event::CounterStrike { actor }) };
+}
+
 // Dispatch once per E, including when the same skill has multiple enabled ancestors.
 unsafe fn emit(event: Event<'_>) {
+    #[cfg(skill_fx)]
+    if matches!(event, Event::CollisionStart { .. }) && !crate::jewel_only() {
+        unsafe { super::preload::prepare() };
+    }
     #[cfg(skill_fx)]
     if let Event::ReceiveStats { slot, packet } = event
         && Source::CollisionStart.ready()
@@ -511,6 +569,8 @@ unsafe fn emit(event: Event<'_>) {
     if let Event::CollisionStart { .. } = event {
         unsafe {
             party::visuals::tick();
+            super::hud::tick();
+            super::ranged_fx::tick();
         }
     }
 }
@@ -561,8 +621,9 @@ pub(super) unsafe fn install() {
     if INSTALLED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let ready = unsafe { hooks::install() };
+    let (ready, pending) = unsafe { hooks::install() };
     READY.store(ready, Ordering::Release);
+    PENDING.store(pending, Ordering::Release);
     if !crate::jewel_only() && Source::GuardAngle.ready() {
         unsafe { guard::publish() };
     }
@@ -573,6 +634,24 @@ pub(super) unsafe fn install() {
         }
         return;
     }
+    unsafe { player::publish_elements() };
+    if pending == 0 {
+        report_missing(ready);
+    }
+}
+
+pub(crate) fn finish_queries() -> bool {
+    if PENDING.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let pending = PENDING.swap(0, Ordering::AcqRel);
+    let added = unsafe { hooks::finish(pending) };
+    READY.fetch_or(added, Ordering::AcqRel);
+    report_missing(ready());
+    true
+}
+
+fn report_missing(ready: u64) {
     for i in 0..super::GRAPH.required.len() {
         let missing = super::GRAPH.required[i] & !ready;
         if missing != 0 {

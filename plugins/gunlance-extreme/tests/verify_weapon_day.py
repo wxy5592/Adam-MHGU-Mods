@@ -2,6 +2,7 @@
 import struct
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT.parent / p / "tests") for p in
@@ -135,12 +136,13 @@ def detail(g, actor, setter):
 def replay(sdk):
     from verify_weapon_day import symbol
     sys.path.insert(0, str(ROOT.parent / "paired-weapons/tests"))
-    from azure_sdk import use_sdk
+    from azure_sdk import selected_styles, use_sdk
     use_sdk(verify_style, sdk)
     vt = 0x174E110
     resources = {}
-    g, _, desc, manager, _, packet, local, peer, other, sender, target = network_scene(
-        9, "gunlance-extreme", vt, resources=resources)
+    with patch("verify_gs_db_multiplayer.character_save", selected_styles):
+        g, _, desc, manager, _, packet, local, peer, other, sender, target = network_scene(
+            9, "gunlance-extreme", vt, resources=resources)
     configure_target(g, target)
     collision = target[2]
     matrix, clock, inputs, process, position = (g.alloc(n) for n in (64, 108, 40, 48, 64))
@@ -219,7 +221,8 @@ def replay(sdk):
     g.inline_hooks |= sites
     g.grid_hooks = g.grid_hooks | sites | {0x2AD288, 0x16C0C0, 0x17885C}
     g.stub(0x2AD288, lambda *_: 0)
-    assert fire(local, 1, 1) == [(27, 5)]
+    baseline = fire(local, 1, 1)
+    assert baseline == [(27, 5)], baseline
     g.cpu.hook_del(g.traps.pop(0x2AD288))
     base = 0x9400000
     sys.path.append(str(Path(__file__).resolve().parents[2] / "paired-weapons/tests"))
@@ -265,6 +268,34 @@ def replay(sdk):
     assert fire(peer, 1, 1) == [(39, 3)]
     snapshot(0)
     assert fire(peer, 1, 1) == [(26, 3)]
+    # Use the real shell profiles, with a peer-only FLM1 provider. The previous
+    # shots also cover a controller installed without any skill provider.
+    lock = g.get(api_for(g, b"adam::GunlanceIgnitionV1", b"GLI1"))
+    assert not g.run(lock, local) and not g.run(lock, peer)
+    dti, name, api, query_rank = (g.alloc(size) for size in (40, 32, 4, 4))
+    g.cpu.mem_write(name, b"adam::FlameV1\0")
+    g.cpu.mem_write(dti + 32, b"FLM1")
+    g.put(dti + 36, api)
+    g.put(api, query_rank)
+    rank = 0
+    g.stub(query_rank, lambda who, *_: rank if who == peer else 0)
+    g.run(0x7AEDCC, dti, name, 0, 0, 0, 0, 0)
+    grade, artillery = 4, 0
+    # Lv1 raw 40 + floor(100 * .11 * 1.5) = 56. Apply artillery before
+    # multiplying by the PC +1676 two-round factor of 3.4, truncating twice.
+    for rank, shell, wyvern in ((0, (27, 5), (190, 40)), (1, (32, 5), (244, 40)),
+                                (2, (35, 6), (265, 40)), (3, (27, 5), (190, 40))):
+        actual = fire(peer, 1, 1), fire(peer, 48, 0, 2)
+        assert actual == ([shell], [wyvern]), (rank, actual)
+        assert fire(local, 1, 1) == [(27, 5)]
+    # A higher native tier survives. Equal bonuses do not multiply twice.
+    for rank in (1, 2):
+        artillery = 175
+        assert fire(peer, 1, 1) == [(35, 5 if rank == 1 else 6)]
+        artillery = 61
+        assert fire(peer, 1, 1) == [(32 if rank == 1 else 35, 6)]
+    rank = 0
+    print("GL FLM1 + GLI1: peer shelling, Wyvern Fire, native priority, missing and unknown rank passed")
     print("GL 07: local/peer, skill, sharpness, charged impact/element, burst and three discharges passed")
 
     g.cpu.hook_del(g.traps.pop(0x2B76CC))
@@ -336,7 +367,7 @@ def replay(sdk):
         g.put(peer + 12504 + 80, 0)
         fire(peer, 6, 1)
         return g.half(peer + 12504 + 80)
-    g.put(position + 44, (tier_event & ~(63 << 25)) | (11 << 25) | 15)
+    g.put(position + 44, (tier_event & ~(63 << 25)) | ((((tier_event >> 25) + 4) & 63) << 25) | 15)
     g.run(0x1FFFF4, position, peer)
     base_element = ignition_element()
     assert base_element > 0, base_element
@@ -438,6 +469,26 @@ def replay(sdk):
     assert g.run(setter, 313, 0) and g.run(setter, 44, 0)
     g.run(0x281EF8, local)
     print("GL 75 + 81: local sweep, actual ammo, burst damage, PEL layers and peer override passed")
+    # GLI1 must describe the current actor and equipment, only while actual
+    # ignition owns the edge. A different weapon cannot inherit this lock.
+    g.stub(0x29CDFC, lambda _, points, *__: 4 if points == 350 else 2)
+    g.put(local + 10100, 250)
+    g.put(local + 10104, 350)
+    start(28)
+    for _ in range(2):
+        assert not g.run(lock, local)
+        tick(147, 1)
+        tick(0)
+    assert g.run(lock, local) and not g.run(lock, peer)
+    assert g.get(local + 10100) == 350
+    g.put(local + 5060, g.get(peer + 5060))
+    assert not g.run(lock, local)
+    g.put(local + 5060, eq)
+    assert g.run(lock, local)
+    number(g, local + 28, 7200)
+    tick(1)
+    assert not g.run(lock, local) and g.get(local + 10100) == 150
+    print("GLI1 actual ignition, owner/equipment isolation and expiration cost passed")
     detail(g, local, setter)
 
 

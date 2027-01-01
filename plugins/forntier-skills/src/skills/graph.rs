@@ -5,19 +5,45 @@ use mhgu_sdk::weapon::style::{action, hunter};
 
 #[derive(Clone, Copy)]
 pub(super) enum Stance {
-    // Bits for sheathed/drawn, repeated with the timed grant active.
-    Sheathed = 0b0101,
-    Drawn = 0b1010,
+    // Sheathed/drawn × Thunder × hot area × Gap. Each timed grant has its own axis.
+    Sheathed = 0x5555,
+    Drawn = 0xaaaa,
+    Hot = 0xf0f0,
 }
 
-const BOTH: u8 = Stance::Sheathed as u8 | Stance::Drawn as u8;
+const BOTH: u16 = Stance::Sheathed as u16 | Stance::Drawn as u16;
+
+// 2A6B4C asks about the map before drinks, armor or other protection.
+// The ambient heat also grants E027 when E136 has prevented the HP drain.
+unsafe fn hot() -> bool {
+    unsafe {
+        let Some(a) = hunter::local().filter(|&a| super::components::local(a)) else {
+            return false;
+        };
+        let base = forge::mem::text_addr();
+        let stage = *((base + 0x18977a0) as *const u32);
+        let area = u32::from(*((a + 4180) as *const u8));
+        let climate: unsafe extern "C" fn(u32, u32) -> u32 = core::mem::transmute(base + 0x500818);
+        stage != 0 && area != 255 && matches!(climate(stage, area), 1 | 2)
+    }
+}
 
 // Only passive local skills can be conditional. Never poll stance at hook
 // installation, or cache a previous hunter across equipment and quest changes.
-pub(super) fn matches_stance(states: u8) -> bool {
+pub(super) fn matches_stance(states: u16) -> bool {
     if states == BOTH {
         return true;
     }
+    let states = if states as u8 != (states >> 8) as u8 && super::gap::charged() {
+        (states >> 8) as u8
+    } else {
+        states as u8
+    };
+    let states = if states & 15 != states >> 4 && unsafe { hot() } {
+        states >> 4
+    } else {
+        states & 15
+    };
     let live = if states & 3 == states >> 2 {
         states & 3
     } else if super::TIMED_PARENT.is_some_and(|(_, active)| active()) {
@@ -48,7 +74,7 @@ pub(super) const fn root(i: usize) -> u16 {
 }
 
 pub(super) struct Graph {
-    pub(super) provides: [[u8; N]; M],
+    pub(super) provides: [[u16; N]; M],
     pub(super) required: [u64; M],
     pub(super) promoted: [[u16; N]; M],
     pub(super) next: [[u16; M + 1]; N],
@@ -57,7 +83,7 @@ pub(super) struct Graph {
 pub(super) static GRAPH: Graph = build();
 
 const fn build() -> Graph {
-    let mut grants = [[0u8; N]; N];
+    let mut grants = [[0u16; N]; N];
     let mut restrictions = [[BOTH; N]; N];
     let mut r = 0;
     while r < CHILD_STATES.len() {
@@ -72,7 +98,7 @@ const fn build() -> Graph {
             "condition on missing direct edge"
         );
         assert!(restrictions[a][b] == BOTH, "duplicate child condition");
-        restrictions[a][b] = stance as u8;
+        restrictions[a][b] = stance as u16;
         r += 1;
     }
     let mut masks = [0; N];
@@ -100,7 +126,10 @@ const fn build() -> Graph {
                     if let Some((parent, _)) = super::TIMED_PARENT
                         && skill.effect_id == parent
                     {
-                        allowed &= 0b1100;
+                        allowed &= 0xcccc;
+                    }
+                    if skill.effect_id == 523 {
+                        allowed &= 0xff00;
                     }
                     let mut k = 0;
                     while k < N {

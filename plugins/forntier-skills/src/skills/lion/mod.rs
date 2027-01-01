@@ -105,6 +105,16 @@ struct Run {
 
 static RUN: Shared<Option<Run>> = Shared::new(None);
 
+#[cfg(feature = "direct-test")]
+pub(super) fn running() -> bool {
+    RUN.with(|state| state.is_some())
+}
+
+#[cfg(feature = "direct-test")]
+pub(super) fn reset() {
+    RUN.with(Option::take);
+}
+
 fn changed() {
     let old = RUN.with(Option::take);
     if let Some(run) = old
@@ -138,6 +148,24 @@ pub(super) unsafe fn level(actor: u32) -> usize {
             0
         }
     })
+}
+
+// EST1 applies the same truncation and cap as Stats to newly created channels
+// only. A read from another hunter must never reset the local gauge.
+pub(super) unsafe extern "C" fn adjusted_element(actor: u32, kind: u16, amount: u16) -> u16 {
+    if actor == 0
+        || !(1..=5).contains(&kind)
+        || !(1..127).contains(&amount)
+        || !enabled()
+        || unsafe { hunter::local() } != Some(actor)
+    {
+        return amount;
+    }
+    let owner = unsafe { Owner::current(actor) };
+    let stage = RUN.with(|state| {
+        state.as_ref().filter(|s| Some(s.owner) == owner).map_or(0, |s| s.gauge.stage)
+    });
+    ((f32::from(amount) * stats::multiplier(stage)) as u16).min(127)
 }
 
 unsafe fn update(actor: u32, f: impl FnOnce(&mut Run)) {
@@ -267,9 +295,11 @@ unsafe fn pass(manager: u32) {
         if dt <= 0. || dt > 120. {
             return;
         }
-        let decay = hurt
-            .monsters()
-            .any(|m| MonsterKind(m.spawn().kind).is_valid_large());
+        let direct = super::direct::active(SKILL.effect_id);
+        let decay = !direct
+            && hurt
+                .monsters()
+                .any(|m| MonsterKind(m.spawn().kind).is_valid_large());
         let area = hurt.area();
         let (old, stage, cue) = RUN.with(|state| {
             if state.as_ref().is_none_or(|s| s.owner != owner) {
@@ -286,16 +316,21 @@ unsafe fn pass(manager: u32) {
                 s.area = area;
                 s.window = Window::default();
             }
-            let count = s.window.sample(owner, dt, &scene);
-            if count != 0 {
-                s.gauge.evade(owner.weapon, count);
-            }
             let old = s.gauge.stage;
+            let mut cue = if direct {
+                s.gauge.hold_max().then_some(true)
+            } else {
+                let count = s.window.sample(owner, dt, &scene);
+                if count != 0 {
+                    s.gauge.evade(owner.weapon, count);
+                }
+                None
+            };
             s.frames += dt;
-            let mut cue = None;
             while s.frames >= 2. {
                 s.frames -= 2.;
-                cue = s.gauge.tick(decay).or(cue);
+                let next = s.gauge.tick(decay);
+                cue = if direct { cue.or(next) } else { next.or(cue) };
             }
             (old, s.gauge.stage, cue)
         });
@@ -375,10 +410,13 @@ unsafe fn on_event(event: Event<'_>) {
                 actor,
                 kind,
                 protected,
+                ..
             } => unguarded(actor, kind, protected),
             Event::Adept { actor } => dodged(actor),
             Event::Stats { actor, modifiers } => stats::contribute(actor, modifiers),
             Event::StaminaLoss { .. }
+            | Event::StaminaCapLoss { .. }
+            | Event::StaminaHud { .. }
             | Event::SlashGauge { .. }
             | Event::GreatCharge { .. }
             | Event::BowCharge { .. }
@@ -398,6 +436,8 @@ unsafe fn on_event(event: Event<'_>) {
             | Event::FocusOne { .. }
             | Event::Mitigate { .. }
             | Event::Evasion { .. }
+            | Event::AmmoSave { .. }
+            | Event::BowChargeTime { .. }
             | Event::ChargeSkill { .. }
             | Event::RecoverySkill { .. }
             | Event::EvadeThreshold { .. }
@@ -412,6 +452,7 @@ unsafe fn on_event(event: Event<'_>) {
             | Event::MotionRate { .. }
             | Event::DrawnTravel { .. }
             | Event::HealthLoss { .. }
+            | Event::ChipLost { .. }
             | Event::GuardChip { .. }
             | Event::LanceStep { .. }
             | Event::Lethal { .. }
@@ -420,11 +461,15 @@ unsafe fn on_event(event: Event<'_>) {
             | Event::ElementRow { .. }
             | Event::PhysicalRow { .. }
             | Event::ShotValue { .. }
+            | Event::Dealt { .. }
             | Event::DamageTotal { .. }
             | Event::StatusValue { .. }
             | Event::Defense { .. }
             | Event::Stun { .. }
             | Event::HunterSkill { .. }
+            | Event::HunterRule { .. }
+            | Event::CounterStrike { .. }
+            | Event::BlastHit { .. }
             | Event::Resistance { .. } => {}
             Event::BeforeStrike {
                 contact,

@@ -11,9 +11,12 @@ from verify_menu import BASE, ROOT, MANAGER, SITES, skills
 from verify_skills import symbols
 from azure_source import Machine, MEM
 import verify_style as style
+from azure_sdk import selected_styles
 
 # GU weapon, setting, style plugin
 CASES = ((0, 9, 'great-sword-extreme'), (1, 6, 'sword-shield-extreme'),
+         (2, 759, 'hammer-extreme'),
+         (6, 757, 'light-bowgun-extreme'),
          (7, 7, 'long-sword-extreme'), (8, 2, 'switch-axe-extreme'),
          (9, 8, 'gunlance-extreme'), (11, 4, 'dual-blades-extreme'),
          (16, 10, 'magnet-spike'), (17, 5, 'tonfa'))
@@ -62,7 +65,8 @@ def replay(args, weapon, bit, name):
     g.inline_hooks |= SITES | {0x56E6A8, 0x634314, 0x634124, 0x2AD288}
     g.put(0x188C76C, MANAGER)
     plugin = next((ROOT.parent / name / "dist" / name / "romfs/nativeNX/plugins").glob("*.nro"))
-    order = [(args.sdk, 0x9000000), (plugin, 0x9200000)]
+    # Enhanced SDK plus BSS now exceeds 2 MiB.
+    order = [(args.sdk, 0x9000000), (plugin, 0x9500000)]
     if args.live:
         sys.path.append(str(ROOT / "tests"))
         import components
@@ -80,8 +84,11 @@ def replay(args, weapon, bit, name):
         setter = dict(symbols(ROOT / "target/armv7a-none-eabi/release/libpaired_weapons.so", BASE))["flavor_set"]
 
     def select(extreme):
-        saved = json.loads(style.character_save({weapon: style.STYLE_IDS[name]}
-                           if extreme and weapon < 16 else {}))
+        if extreme and weapon < 16:
+            style_id = {2: 20, 6: 19}.get(weapon) or style.STYLE_IDS[name]
+            saved = json.loads(selected_styles({weapon: style_id}))
+        else:
+            saved = json.loads(style.character_save({}))
         if extreme and weapon >= 16:
             saved['data']['inventory'] = {'instances': {'1': {'equipment': weapon*256+1, 'upgrade': 0}},
                                           'equipped': 1, 'sets': {}}

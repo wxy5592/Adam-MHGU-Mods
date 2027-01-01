@@ -193,6 +193,26 @@ pub fn cut_arc(dat: &Path) -> Result<Vec<Asset>> {
     )
 }
 
+/// 8114A2D4 uses each weapon's cue 47. 816EFCC4 uses common01 cue 101.
+pub fn gap(dat: &Path) -> Result<Vec<Asset>> {
+    let mut assets = Vec::new();
+    for (file, name, cue) in [
+        ("we01", "heavy", 47), ("we05", "light", 47),
+        ("we10", "bow", 47), ("common01", "hit", 101),
+    ] {
+        let bank = Bank::player(&dat.join(format!("sound/{file}.snd")), [cue])?;
+        let voice = bank.voices.get(&cue).context("missing gap sound")?;
+        ensure!(voice.gain > 0 && bank.waves[voice.wave].pcm.iter().any(|s| s.unsigned_abs() > 256),
+                "silent gap sound {file}");
+        assets.extend(bank_assets(
+            &bank, [cue].into_iter().collect(),
+            &format!(r"sound\se\pl\frontier_gap\{name}"), 1,
+            |i| format!(r"sound\se\pl\frontier_gap\{name}{i:02}"),
+        )?);
+    }
+    Ok(assets)
+}
+
 /// 81743B20 submits common bank 1, request 114 at the hunter.
 pub fn katsu(dat: &Path) -> Result<Vec<Asset>> {
     let bank = Bank::player(&dat.join("sound/common01.snd"), [114])?;
@@ -219,13 +239,21 @@ pub fn moushin(dat: &Path) -> Result<Vec<Asset>> {
     )
 }
 
-/// 817CF8E6 submits common bank 1, request 247 at joint 12.
+/// 8180B0E6 -> 81818522 -> type 17 plays 117 on a timed guard.
+/// 817CF8E6 plays 247 separately when the counter is created.
 pub fn setsuna(dat: &Path) -> Result<Vec<Asset>> {
-    let bank = Bank::player(&dat.join("sound/common01.snd"), [247])?;
-    ensure!(bank.voices.contains_key(&247), "missing common01 voice 247");
+    let cues = [117, 247];
+    let bank = Bank::player(&dat.join("sound/common01.snd"), cues)?;
+    for cue in cues {
+        let voice = bank.voices.get(&cue).context("missing Setsuna voice")?;
+        ensure!(
+            voice.gain > 0 && bank.waves[voice.wave].pcm.iter().any(|s| s.unsigned_abs() > 256),
+            "silent common01 request {cue}"
+        );
+    }
     bank_assets(
         &bank,
-        [247].into_iter().collect(),
+        cues.into_iter().collect(),
         r"sound\se\pl\frontier_setsuna\guard",
         1,
         |i| format!(r"sound\se\pl\frontier_setsuna\w{i:02}"),
@@ -269,6 +297,16 @@ pub fn great_sword(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
 
 pub fn gunlance(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
     hunter_banks(dat, 9, "frontier_gl", "wi000snd.abn", b"wi010.snd\0")
+}
+
+pub fn hammer(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
+    // mhfdat +0x7C, row 55 (iron hammer), model 4 → +0x724 index 4.
+    hunter_banks(dat, 2, "frontier_hm", "wd000snd.abn", b"wd004.snd\0")
+}
+
+pub fn light_bowgun(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
+    // PC +0x80 row 1 クロスボウガン, model 11, +0x724 sound mapping 11.
+    hunter_banks(dat, 5, "frontier_lbg", "wd000snd.abn", b"wd011.snd\0")
 }
 
 pub fn sword_shield(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
@@ -372,7 +410,7 @@ fn hunter_banks(
         }
     }
     let mut assets = vec![pad_bank(namespace)];
-    if id == 9 {
+    if matches!(id, 2 | 5 | 9) {
         let bytes = std::fs::read(dat.join("extend").join(archive))?;
         let name = std::ffi::CStr::from_bytes_with_nul(model)?.to_str()?;
         let member = mhf_resource::pac::mha_member(&bytes, name)?;
@@ -381,7 +419,7 @@ fn hunter_banks(
             let bank = Bank::model_voice(&dat.join("sound").join(file), member, cues.clone())?;
             ensure!(
                 cues.clone().all(|cue| bank.voices.contains_key(&cue)),
-                "missing w09 voice zone"
+                "missing w{id:02} voice zone"
             );
             let path = format!(r"sound\se\pl\{namespace}\{name}");
             assets.extend(bank_assets(&bank, cues.collect(), &path, 1, |i| format!(r"{path}\w{i:02}"))?);

@@ -48,14 +48,22 @@ def capture(g, tags=(LEGACY, TAG)):
     return take
 
 
-def observer(g):
+def observer(g, *, preload=False):
     menu.set_lion(g, False)
     g.cpu.hook_del(g.traps.pop(g.symbols["lion_emit"]))
     actor = g.remote
     g.put(actor + 1172, g.alloc(20 * 160))
     g.put(actor + 1176, g.alloc(256))
     g.cpu.mem_write(g.get(actor + 1176), bytes(range(20)) + b"\xff" * 236)
-    banks = {"frontier_katsu": reflect_fx.load_pel(g, "frontier_katsu", 35),
+    banks = {"frontier_gap": reflect_fx.load_pel(g, "frontier_gap", 57),
+             "frontier_ammo_save": reflect_fx.load_pel(g, "frontier_ammo_save", 10),
+             "frontier_vampire": reflect_fx.load_pel(g, "frontier_vampire", 12),
+             "frontier_adapt": reflect_fx.load_pel(g, "frontier_adapt", 4),
+             "frontier_shifuku": reflect_fx.load_pel(g, "frontier_shifuku", 84),
+             "frontier_makunashi": reflect_fx.load_pel(g, "frontier_makunashi", 20),
+             "frontier_kougeki": reflect_fx.load_pel(g, "frontier_kougeki", 32),
+             "frontier_kouryu": reflect_fx.load_pel(g, "frontier_kouryu", 12),
+             "frontier_katsu": reflect_fx.load_pel(g, "frontier_katsu", 35),
              "frontier_moushin": reflect_fx.load_pel(g, "frontier_moushin", 35),
              "frontier_thunder": reflect_fx.load_pel(g, "frontier_thunder", 21),
              "frontier_lion": lion_fx.particle_list(g),
@@ -63,13 +71,25 @@ def observer(g):
              "frontier_garou": reflect_fx.load_pel(g, "frontier_garou", 2)}
     for pel in banks.values():
         g.put(pel + 80, 1)
-    units = []
+    units, requests = [], []
+    if preload:
+        banks["frontier_hiden"] = reflect_fx.load_pel(g, "frontier_hiden", 15)
+        g.put(banks["frontier_hiden"] + 80, 1)
     def load(_, kind, path, flags):
-        return banks[g.string(path).split("\\")[1]]
+        if preload and kind == 0x2125210:
+            assert flags == 1 and g.string(path) == r"player\mot\frontier_shuren\kicks"
+            return 0
+        assert kind == 0x1889FDC and flags == 2
+        key = g.string(path).split("\\")[1]
+        requests.append(key)
+        return banks[key]
     scene, manager = reflect_fx.scene_queue(g, units, load)
     g.put(0x188A0D4, manager)
     g.put(0x2126F48, g.alloc(16))
     ptr = g.alloc(24)
+    if preload:
+        g.run(g.skill_exports["forge_onUpdate"])
+        assert sorted(requests) == sorted(banks) and not units, requests
 
     def deliver(data, bank=None):
         units.clear()
@@ -80,6 +100,8 @@ def observer(g):
             g.run(0x203C68, 0, ptr, 1)
         assert lion_stats._snapshot(g, g.actor) == before
         assert g.get(g.get(g.enemy + 5160) + 880) == hp
+        if preload:
+            assert len(requests) == len(banks), requests
         if not bank:
             assert not units
         else:
@@ -93,7 +115,7 @@ def observer(g):
 def verify(sdk):
     src = garou.setup(start(sdk))
     dest = garou.setup(start(sdk, reverse=True))
-    deliver = observer(dest)
+    deliver = observer(dest, preload=True)
     take = capture(src)
     menu.set_garou(src)
     menu.set_shuren(src)

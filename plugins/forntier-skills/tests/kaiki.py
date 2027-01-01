@@ -64,8 +64,8 @@ def verify(g):
     g.put(hit+72,2)
     write(g,hit+80,"H",22)
     seen=[]
-    g.stub(g.trampolines[0x176AD0],lambda *_: seen.append(g.half(hit+80)) or 0)
-    g.run(0x176AD0,g.collision,hit,g.enemy,0,0,0,0,0)
+    g.stub(g.skill_resume,lambda *_: seen.append(g.half(hit+80)) or 0)
+    g.run(g.skill_contact,g.collision,hit,g.enemy,0,0,0,0,0)
     assert seen == [11] and g.half(hit+80)==22, seen
     print("E522 stats, refresh, 120 status rolls, E529 and independent ammo passed")
 
@@ -189,7 +189,7 @@ def bow_bottles(g):
     g.put(setup+16, 0x202)
     g.put(setup+32, 1<<16)
     seen = []
-    g.stub(g.trampolines[0x176AD0], lambda *_: seen.append(g.half(h+80)) or 0)
+    g.stub(g.skill_resume, lambda *_: seen.append(g.half(h+80)) or 0)
     for on in (False, True, False):
         menu.set_kaiki(g, on)
         for bottle, flag, base, converted in [(5,2,19,7), (6,4,16,6), (7,1,16,6),
@@ -206,7 +206,7 @@ def bow_bottles(g):
             g.run(0x4792FC, p)
             assert (g.get(h+72),g.half(h+80)) == (flag,base)
             for _ in range(2):
-                g.run(0x176AD0,g.collision,h,g.enemy,0,0,0,0,0)
+                g.run(g.skill_contact,g.collision,h,g.enemy,0,0,0,0,0)
                 assert seen.pop() == (converted if on else base) and g.half(h+80) == base
     print("GU bow coatings, toggle and multi-target restoration passed")
 

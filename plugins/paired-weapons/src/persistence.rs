@@ -30,7 +30,7 @@ fn resolve(fields: &Record) -> Option<Pair> {
     }
     let read = |slot, id, lv| {
         let mut w = Item::default();
-        (unsafe { equipment::lookup(slot, &mut w) }
+        (unsafe { equipment::read_native(slot, &mut w) }
             && w.kind == DB
             && w.instance == 0
             && w.catalogue == id
@@ -131,6 +131,7 @@ pub fn remember(fields: Record) {
 // before equipment has a stable projection. No I/O on the per-frame path.
 #[unsafe(no_mangle)]
 pub extern "C" fn forge_onUpdate() {
+    equipment::compound::connect();
     if !components::active(flavor::component::DUAL) {
         return;
     }

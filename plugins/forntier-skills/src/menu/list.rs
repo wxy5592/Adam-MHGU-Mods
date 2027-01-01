@@ -109,10 +109,12 @@ enum Row {
 }
 use Row::{Setting as Edit, Text};
 use Setting::{Boost, Mode, Numbers, Peer, Skill};
+#[cfg(feature = "direct-test")]
+use Setting::Direct;
 
 const PAGE_LABELS: [&CStr; 3] = [c"1/3", c"2/3", c"3/3"];
 
-fn details(skill: &'static MenuEntry, section: usize) -> [Option<Row>; 7] {
+fn details(skill: &'static MenuEntry, section: usize) -> [Option<Row>; 7 + cfg!(feature = "direct-test") as usize] {
     let e = skill.effect_id;
     [
         Some(Edit(Skill(skill))),
@@ -122,9 +124,16 @@ fn details(skill: &'static MenuEntry, section: usize) -> [Option<Row>; 7] {
             .position(|&id| e == id)
             .map(|i| Edit(Numbers(i))),
         match e {
+            454 => Some(Edit(Boost(16))),
+            461 => Some(Edit(Boost(13))),
+            463 => Some(Edit(Boost(18))),
+            480 => Some(Edit(Boost(21))),
+            502 => Some(Edit(Boost(3))),
             518 => Some(Edit(Boost(20))),
             494 => Some(Edit(Boost(5))),
-            459 => Some(Edit(Boost(24))),
+            459 | 473 => Some(Edit(Boost(24))),
+            514 => Some(Edit(Boost(23))),
+            520 => Some(Edit(Boost(25))),
             517 => Some(Edit(Boost(19))),
             512 => Some(Edit(Boost(17))),
             516 => Some(Edit(Boost(26))),
@@ -143,6 +152,8 @@ fn details(skill: &'static MenuEntry, section: usize) -> [Option<Row>; 7] {
             491 => Some(Edit(Boost(12))),
             _ => None,
         },
+        #[cfg(feature = "direct-test")]
+        crate::skills::direct::help(e).map(|_| Edit(Direct(skill))),
         Some(Text(c"详情", PAGE_LABELS[section], {
             let level = Skill(skill).read(character());
             match (skill.effective(level), section) {
@@ -199,6 +210,8 @@ impl Row {
             Edit(Skill(s)) if matches!(view(), View::List) => s.title(),
             Edit(Skill(s)) if s.max() > 1 => c"技能等级",
             Edit(Skill(_)) => c"技能开关",
+            #[cfg(feature = "direct-test")]
+            Edit(Direct(_)) => c"直接发动",
             Edit(Peer(8)) => c"剑斧技·斩将",
             Edit(Peer(9)) => c"磁斩锤技·磁星",
             Edit(Peer(10)) => c"大剑技·剑王",
@@ -208,6 +221,8 @@ impl Row {
             Edit(Numbers(_)) => c"伤害显示",
             Edit(Mode) => c"队友技能特效",
             Edit(Boost(z)) => match z {
+                3 => c"巧击强化",
+                21 => c"巧流强化",
                 5 => c"缠雷强化",
                 7 => c"耳栓强化",
                 8 => c"风压强化",
@@ -216,7 +231,12 @@ impl Row {
                 11 => c"耐麻痹强化",
                 12 => c"耐睡眠强化",
                 14 => c"剧物强化",
+                23 => c"雌伏强化",
                 24 => c"喝强化",
+                25 => c"幕无强化",
+                16 => c"弹丸节约术强化",
+                13 => c"吸血强化",
+                18 => c"适应击强化",
                 19 => c"鼓舞强化",
                 17 => c"防御性能强化",
                 26 => c"猛进强化",
@@ -250,18 +270,28 @@ impl Row {
         }
         match self {
             Edit(Skill(s)) => s.help,
+            #[cfg(feature = "direct-test")]
+            Edit(Direct(s)) => crate::skills::direct::help(s.effect_id).unwrap(),
             Edit(Boost(20))=> c"每级使已开启的反射提高一档。\r\n反射+3配反射强化+1即达上限。\r\n最高动作值68，半径300，前移260。",
             Edit(Boost(5))=> c"缠雷强化+1延长20秒，+2延长60秒。\r\n从下次蓄满时开始计算。",
+            Edit(Boost(23)) => c"雌伏上限变为六层，适时防御叠三层。\r\n满层后每次有效防御回复斩味。\r\n满层物攻加成不变。",
+            Edit(Boost(25)) => c"减少所需命中数，解锁第三段。\r\n最高会心率+60%，正会心倍率+0.20。\r\n超时逐段回落。",
             Edit(Boost(24))=> c"赤魂物攻+100，青魂防御+200。\r\n攻击不打断队友，可用音爆弹赋予，\r\n并向被击中队友周围传播。",
+            Edit(Boost(16)) => c"每级使弹丸节约术提升一档。\r\n超过节约达人后，通常概率提高至47%，\r\n保底后两次的概率提高至90%。",
+            Edit(Boost(13)) => c"每级使吸血提升一档。\r\n超过吸血+2时发动率升至100%。\r\n未开启吸血时无效。",
+            Edit(Boost(18)) => c"每级使适应击提升一档。\r\n适应击+2配强化+1达到上限。\r\n转换时近战最高90%，弓弩最高81%。",
             Edit(Boost(19)) => c"每档提高一级激励。超过+2后，\r\n全队追加绝伦和耐力急速回复【大】。\r\n关闭激励时不生效。",
             Edit(Boost(17))=> c"提高防御性能，超过+2后扩大防御范围，\r\n减轻防御消耗，龙击炮冷却缩短20%。\r\n要塞+2配强化+1即达上限。",
             Edit(Boost(26))=> c"猛进可蓄至三段，物攻共+200。\r\n约30秒内免耗耐力，不能续时。\r\n结束后退回二段，收刀会清空。",
             Edit(Boost(14))=> c"剧物处理皆传的异常积蓄倍率\r\n从0.38提高到0.42。",
+            Edit(Boost(3)) => c"首次物攻+100，每隔1秒可再叠一层。\r\n+1每层增加20，+2每层增加40。\r\n两档最高均为+220。",
+            Edit(Boost(21)) => c"免除接下来2至5次普通斩味消耗。\r\n同时发动一次动作值30的范围反击。\r\n满斩时也能发动。",
             Edit(Boost(_))=> c"辿异技能：提高对应子技能的档位。\r\n须已发动该子技能，达到上限后不再增加。\r\nGU没有对应的辿异异常或辿异硬直。",
             Edit(Mode) => c"默认开、默认关只影响跟随默认的技能。\r\n强制全开、强制全关会锁定单项，\r\n保留每项技能原有的选择。",
             Edit(Peer(_)) if Mode.read(character())==0 => c"显示同区队友的此技能特效，默认开。\r\n可单独开关，或选择跟随默认。\r\n双方需安装支持此功能的边境技能。",
             Edit(Peer(_)) => c"显示同区队友的此技能特效，默认关。\r\n可单独开关，或选择跟随默认。\r\n双方需安装支持此功能的边境技能。",
             Edit(Numbers(i)) => match NUMBERS[i] {
+                480 => c"显示巧流强化的反击伤害。\r\n需开启 MHGU Utilities 对应飘字。",
                 518 => c"显示自己的反射伤害。\r\n需开启 MHGU Utilities 对应飘字。\r\n关闭不影响伤害结算。",
                 525 => c"独立显示时，第二击单独飘字。\r\n合并显示时，第二击计入首击数字。\r\n怪奇追伤在怪奇的详情中设置。",
                 _ => c"独立显示时，毒和麻痹追伤单独飘蓝字。\r\n合并显示时，追伤计入该击的主伤害。\r\n只影响飘字，不改变实际伤害。",

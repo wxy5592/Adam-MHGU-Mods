@@ -219,6 +219,66 @@ impl Sprites<'_> {
     }
 }
 
+/// 8177FE76 w05. Retain the composite rim, stretchable fill, and three
+/// separately tinted cursors from quest HUD sequences 21..24. Coalesce the
+/// horizontal runs here so the Forge callback never has to scan a texture.
+pub fn light_bowgun(dat: &Path) -> Result<Vec<u8>> {
+    let data = pac::decode(crate::read(&dat.join("mhf.bin"))?)?;
+    let layout = pac::member(&data, 20)?;
+    let sprites = Sprites {
+        layout: &layout,
+        texture: image::decode(&pac::member(&data, 4)?)?,
+    };
+    let seq = section(&layout, 2)?;
+    let mut out = b"JBG1".to_vec();
+    for (layer, (group, node, id, width, height, x, y)) in [
+        (21, 1, 23, 166, 14, 1., 0.),
+        (22, 3, 46, 142, 4, 0., 0.),
+        (23, 3, 46, 142, 4, 0., 0.),
+        (24, 3, 26, 8, 24, 4., 12.),
+        (24, 4, 25, 8, 24, 4., 12.),
+        (24, 5, 24, 8, 24, 4., 12.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let start = half(seq, word(seq, 8)? + group * 2)?;
+        let root = word(seq, 16)? + 20 * start;
+        ensure!(
+            node < half(seq, root)? && half(seq, root + node * 20 + 4)? == id,
+            "unexpected w05 gauge sequence {group}"
+        );
+        let key = word(seq, 12)? + 36 * half(seq, root + 8)?;
+        let [b, g, r, a] = bytes(seq, key + 4)?;
+        let pose = Pose { x, y, sx: 1., sy: 1., alpha: 1. };
+        let mut tile = vec![0; W * height * 4];
+        sprites.paint(&mut tile, id, None, pose, 255)?;
+        let before = out.len();
+        for (y, row) in tile.chunks_exact_mut(W * 4).enumerate() {
+            for p in row.chunks_exact_mut(4) {
+                for (channel, tint) in p.iter_mut().zip([r, g, b, a]) {
+                    *channel = (u16::from(*channel) * u16::from(tint) / 255) as u8;
+                }
+            }
+            let mut x = 0;
+            while x < width {
+                let start = x;
+                let color = &row[x * 4..x * 4 + 4];
+                x += 1;
+                while x < width && &row[x * 4..x * 4 + 4] == color {
+                    x += 1;
+                }
+                if color[3] > 0 {
+                    out.extend([layer as u8, y as u8, start as u8, x as u8]);
+                    out.extend(color);
+                }
+            }
+        }
+        ensure!(out.len() > before, "empty w05 gauge layer {layer}");
+    }
+    Ok(out)
+}
+
 pub fn convert(dat: &Path) -> Result<Vec<u8>> {
     let data = pac::decode(crate::read(&dat.join("mhf.bin"))?)?;
     let cut_layout = pac::member(&data, 20)?;
@@ -487,16 +547,65 @@ fn status_page(data: &[u8]) -> Result<image::Image> {
     Ok(texture)
 }
 
+fn status_icon(texture: &Image, u: usize, v: usize, out: &mut Vec<u8>) -> Result<()> {
+    let width = texture.width as usize;
+    ensure!(
+        u + 20 <= width && v + 20 <= texture.height as usize,
+        "status icon outside atlas at ({u}, {v})"
+    );
+    for y in v..v + 20 {
+        let offset = (y * width + u) * 4;
+        out.extend_from_slice(&texture.rgba[offset..offset + 80]);
+    }
+    Ok(())
+}
+
+/// Only export static cases consumed by the plugin. Animated drums stay in DRM1.
+fn static_skills(texture: &Image) -> Result<Vec<u8>> {
+    // (case, u, v) on texture 2008.
+    const ICONS: &[(u16, usize, usize)] = &[
+        (1, 80, 256),  // 81788950: Adrenaline
+        (3, 160, 256), // 81788950: E251 and E252 share the same icon.
+        // 817884D8 draws the inner 18x18 for both normal and enhanced gifts.
+        (22, 20, 316), // blue soul, also 82
+        (23, 0, 316),  // red soul, also 83
+    ];
+    let mut out = b"SHD1".to_vec();
+    out.extend_from_slice(&u16::try_from(ICONS.len())?.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    for &(case, u, v) in ICONS {
+        out.extend_from_slice(&case.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        status_icon(texture, u, v, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// 8177FE76, page 2019, UV [33,93)..[50,110). Independent of the nameplate.
+pub fn kouryu(dat: &Path) -> Result<Vec<u8>> {
+    let data = pac::decode(crate::read(&dat.join("mhf.bin"))?)?;
+    let image = image::decode(&pac::member(&data, 4)?)?;
+    ensure!((image.width, image.height) == (256, 512), "unexpected sharpness page");
+    let mut out = Vec::with_capacity(17 * 17 * 4);
+    for y in 93..110 {
+        let at = (y * 256 + 33) * 4;
+        out.extend_from_slice(&image.rgba[at..at + 68]);
+    }
+    Ok(out)
+}
+
+pub fn skill_hud(dat: &Path) -> Result<Vec<u8>> {
+    let data = pac::decode(crate::read(&dat.join("mhf.bin"))?)?;
+    static_skills(&status_page(&data)?)
+}
+
 /// Vita 81788950, case 5. Preserve all texels, including the alpha channel.
 /// Only the display rectangle is 20 x 18, the source is 20 x 20.
 pub fn hiden(dat: &Path) -> Result<Vec<u8>> {
     let data = pac::decode(crate::read(&dat.join("mhf.bin"))?)?;
     let texture = status_page(&data)?;
     let mut out = b"HDH1".to_vec();
-    for y in 276..296 {
-        let offset = (y * 256 + 220) * 4;
-        out.extend_from_slice(&texture.rgba[offset..offset + 80]);
-    }
+    status_icon(&texture, 220, 276, &mut out)?;
     Ok(out)
 }
 
@@ -538,11 +647,7 @@ pub fn encourage(dat: &Path) -> Result<Vec<u8>> {
                 && word(sprites, q+12)? == 0x140014 && word(sprites, q+16)? == 0
                 && word(sprites, q+20)? == 0x140014 && word(sprites, q+24)? == 0, "drum crop");
             let (u, v) = (half(sprites, q+8)?, half(sprites, q+10)?);
-            ensure!(u+20 <= 256 && v+20 <= 512, "drum outside atlas");
-            for y in v..v+20 {
-                let offset = (y * 256 + u) * 4;
-                out.extend_from_slice(&texture.rgba[offset..offset+80]);
-            }
+            status_icon(&texture, u, v, &mut out)?;
             if id == 33 {
                 for t in 0..=end {
                     let frame = t.min(end-t);
@@ -554,4 +659,48 @@ pub fn encourage(dat: &Path) -> Result<Vec<u8>> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn static_skills_preserve_the_four_complete_rgba_cells() {
+        let page = Image {
+            width: 256,
+            height: 512,
+            rgba: (0..512u16)
+                .flat_map(|y| {
+                    (0..=255u8).flat_map(move |x| [x, y as u8, (y >> 8) as u8, x ^ y as u8])
+                })
+                .collect(),
+        };
+        let out = static_skills(&page).unwrap();
+        assert_eq!(&out[..8], b"SHD1\x04\0\0\0");
+        assert_eq!(out.len(), 8 + 4 * 1604);
+        let expected = [(1, 80, 256u16), (3, 160, 256), (22, 20, 316), (23, 0, 316)];
+        for (row, (id, u, v)) in out[8..].chunks_exact(1604).zip(expected) {
+            assert_eq!(&row[..4], [id, 0, 0, 0]);
+            for (i, pixel) in row[4..].chunks_exact(4).enumerate() {
+                let (x, y) = (u + (i % 20) as u8, (v + (i / 20) as u16) as u8);
+                assert_eq!(pixel, [x, y, 1, x ^ y]);
+            }
+        }
+    }
+
+    #[test]
+    fn status_icon_rejects_crops_crossing_a_page_edge() {
+        let page = Image {
+            width: 256,
+            height: 512,
+            rgba: vec![0; 256 * 512 * 4],
+        };
+        let mut out = Vec::new();
+        assert!(status_icon(&page, 237, 492, &mut out).is_err());
+        assert!(status_icon(&page, 236, 493, &mut out).is_err());
+        assert!(out.is_empty());
+        status_icon(&page, 236, 492, &mut out).unwrap();
+        assert_eq!(out.len(), 1600);
+    }
 }

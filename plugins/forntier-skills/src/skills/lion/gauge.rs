@@ -28,6 +28,20 @@ pub(super) struct Gauge {
 }
 
 impl Gauge {
+    // Enter the top band once. Keep the same flash clock as a natural rise.
+    pub fn hold_max(&mut self) -> bool {
+        let rise = self.stage != 3;
+        if rise {
+            self.stage = 3;
+            self.flash = 20;
+        }
+        self.attack = CAP;
+        self.defense = CAP;
+        self.up = false;
+        self.down = false;
+        rise
+    }
+
     fn add(&mut self, attack: u32, defense: u32) {
         self.attack = CAP.min(self.attack + attack);
         self.defense = CAP.min(self.defense + defense);

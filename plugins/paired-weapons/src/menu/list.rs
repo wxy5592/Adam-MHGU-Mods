@@ -18,8 +18,7 @@ const fn group(bit: usize) -> Option<(usize, usize, usize)> {
         39..=41 => Some((39, 3, 1)),
         42..=44 => Some((42, 3, 1)),
         512..=529 => Some((512 + (bit - 512) / 3 * 3, 3, 1)),
-        261..=269 => Some((bit, 2, 18)),
-        279..=287 => Some((bit - 18, 2, 18)),
+        261..=287 => Some((261 + (bit - 261) % 9, 3, 9)),
         313..=315 => Some((313, 3, 1)),
         316..=336 => Some((316 + (bit - 316) / 7 * 7, 7, 1)),
         337..=340 => Some((337, 4, 1)),
@@ -82,7 +81,7 @@ impl OptionRow {
                 c"刹那之守护【大】",
             ],
             39 | 42 | 512..=529 => &[c"关", c"一枚", c"两枚", c"三枚"],
-            261..=269 => &[c"原样", c"速射", c"取消速射"],
+            261..=269 => &[c"原样", c"速射", c"超速射", c"取消速射"],
             313 => &[c"原样", c"通常", c"扩散", c"放射"],
             316 | 323 | 330 => &[c"原样", c"白", c"紫", c"蓝", c"黄", c"红", c"绿", c"天蓝"],
             337 => &[c"原样", c"放散", c"集中", c"爆裂", c"切断"],
@@ -441,14 +440,19 @@ static WEAPONS: &[Weapon] = &[
     Weapon {
         id: 2,
         name: c"大锤",
-        hint: c"设置大锤的纹章。",
-        main: &[],
+        hint: c"设置大锤的武器日与纹章。",
+        main: &[day(flavor::HAMMER_DAY, c"极之型大锤的气绝积蓄提高五成。")],
         common: &common(2),
         specific: &[
             OptionRow {
                 bit: flavor::HAMMER_RISE as usize,
                 label: c"上挥",
-                help: c"拔刀上挥威力提升五成，气绝值提升两成。",
+                help: c"上挥威力提升五成，气绝值提升两成。",
+            },
+            OptionRow {
+                bit: flavor::HAMMER_SWING as usize,
+                label: c"挥击",
+                help: c"极之型挥击威力提升三成，气绝值提升两成。",
             },
             OptionRow {
                 bit: 39,
@@ -613,8 +617,8 @@ static WEAPONS: &[Weapon] = &[
     Weapon {
         id: 6,
         name: c"轻弩",
-        hint: c"设置轻弩的纹章。",
-        main: &[],
+        hint: c"设置轻弩的武器日和纹章。",
+        main: &[day(flavor::LBG_DAY, c"极之型异常弹积蓄提高两成。\r\n适正距离倍率1.70，空隙前段2.14。\r\n普通散弹不享受距离加成。")],
         common: &common(6),
         specific: &[
             ammo(133, c"通常弹1"),
@@ -628,6 +632,11 @@ static WEAPONS: &[Weapon] = &[
             ammo(141, c"冰结弹"),
             scatter(flavor::LBG_SCATTER),
             cluster(flavor::LBG_CLUSTER),
+            OptionRow {
+                bit: flavor::LBG_JUST as usize,
+                label: c"J槽延长",
+                help: c"极之型轻弩的精准射击、装填等\r\n成功窗口延长。完美射击窗口不变。\r\n速射弹不能开启J槽。",
+            },
         ],
     },
     Weapon {
@@ -735,7 +744,7 @@ const fn ammo(row: usize, label: &'static CStr) -> OptionRow {
     OptionRow {
         bit: 128 + row,
         label,
-        help: c"选择速射或取消速射。\r\n只影响已能装填的弹种。",
+        help: c"只影响可装填的弹种。\r\n极之型超速射在一轮结束前再次射击，\r\n可接续下一轮，每轮多射一发。",
     }
 }
 const BASE: u32 = 0x1772b0c;
@@ -872,6 +881,9 @@ fn screen() -> Screen {
 fn visible_main(w: &Weapon) -> impl Iterator<Item = &'static OptionRow> {
     w.main.iter().filter(|row| super::registered(row.bit))
 }
+fn visible_specific(w: &Weapon) -> impl Iterator<Item = &'static OptionRow> {
+    w.specific.iter().filter(|row| super::registered(row.bit))
+}
 fn sigils() -> bool {
     crate::components::active(flavor::component::SIGILS)
 }
@@ -886,7 +898,7 @@ extern "C" fn count(_: u32) -> u32 {
         Screen::Weapons => visible_weapons().count(),
         Screen::Weapon(i) => weapon_rows(i).count(),
         Screen::Detail(i, Section::Common) => WEAPONS[i].common.len(),
-        Screen::Detail(i, Section::Specific) => WEAPONS[i].specific.len(),
+        Screen::Detail(i, Section::Specific) => visible_specific(&WEAPONS[i]).count(),
     };
     len as u32
 }
@@ -957,7 +969,7 @@ fn row(page: u32, line: u32) -> Option<Row> {
             let weapon = &WEAPONS[w];
             Some(Row::Setting(match section {
                 Section::Common => Setting::Flavor(weapon.common.get(i)?),
-                Section::Specific => Setting::Flavor(weapon.specific.get(i)?),
+                Section::Specific => Setting::Flavor(visible_specific(weapon).nth(i)?),
             }))
         }
     }

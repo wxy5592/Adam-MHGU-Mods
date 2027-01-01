@@ -169,6 +169,34 @@ def check(g, actor, eq, frame, toggle, write):
         select(133)
         assert g.cpu.mem_read(table+4,2) == bytes((flags,magazine))
         select(133, 0)
+    # 48 upgrades a natural rapid round as well as a non-rapid round.
+    from verify_style import api_for
+    selected = g.get(api_for(g, b"mhgu::StyleRegistryV4", b"SRG4") + 4)
+    style = 19
+    g.stub(selected, lambda weapon, *_: style if weapon == 6 else 0)
+    try:
+        for i, (ammo, n, _, recoil) in enumerate(expected):
+            row = table + ammo * 12
+            for flags, magazine in ((8, 4), (9, 0), (9, 4), (11, 4)):
+                base = bytes((flags, magazine, 66, 77, 4, 60, 1, 88))
+                g.cpu.mem_write(row + 4, base)
+                speed = (50, 45, 37, 37, 45, 35, 35, 35, 35)[i]
+                for skill in (0, 135, 281, 299):
+                    select(142 + i)
+                    actual = bytes(g.cpu.mem_read(row + 4, 8))
+                    assert actual == (bytes((11, 4, 66, 77, n, speed, recoil, 88))
+                                      if flags & 1 and magazine else base), (ammo, actual)
+                style = 0
+                frame()
+                assert bytes(g.cpu.mem_read(row + 4, 8)) == base
+                style = 19
+                frame()
+                select(142 + i, 0)
+                assert bytes(g.cpu.mem_read(row + 4, 8)) == base
+        print("GU 48: all nine LBG profiles, natural rapid override, skill, style and ammo isolation passed")
+    finally:
+        g.cpu.hook_del(g.traps.pop(selected))
+    skill = 0
     write(table+4, "2B", 9, 4)
     g.put(eq+400, table)
     select(133)

@@ -216,7 +216,7 @@ def strikes(g):
             write(g, h + 180, "B", 1)
         return 42
 
-    g.stub(g.trampolines[0x176AD0], dispatch)
+    g.stub(g.skill_resume, dispatch)
 
     def strike(actor, flags=0x20, kind=1):
         g.put(hit + 12, actor)
@@ -228,7 +228,7 @@ def strikes(g):
         g.put(hit + 176, 0)
         g.put(hit + 180, 0)
         calls.clear()
-        assert g.run(0x176AD0, g.collision, hit, g.enemy, 0, 0, 0, 0, 0) == 42
+        assert g.run(g.skill_contact, g.collision, hit, g.enemy, 0, 0, 0, 0, 0) == 42
         assert (g.half(hit + 56), g.half(hit + 80), g.get(hit + 48)) == (68, 44, flags)
         return len(calls)
 
@@ -261,7 +261,7 @@ def verify_peers(left, right):
     print("E525 both SDK orders, separate peers and native sharpness passed")
 
 
-def settlement(g, exe=None, case=None, before=None, defense=1., charged=False, physical=50):
+def settlement(g, exe=None, case=None, before=None, defense=1., charged=False, physical=50, position=None):
     """Run 170968 with 200 attack, 50 motion, 25 fire and one breakable part."""
     lion.prepare(g)
     setup(g)
@@ -272,6 +272,8 @@ def settlement(g, exe=None, case=None, before=None, defense=1., charged=False, p
         menu.set_kaiki(g, case[0])
     h = a + 12320
     point, body, zone, shape = [g.alloc(64) for _ in range(4)]
+    if position is not None:
+        write(g, point, "3f", *position)
     write(g, a + 4177, 'B', 2)
     write(g, a + 11120, 'I', 50)
     write(g, g.eq + 800, 'h', 200)
@@ -333,6 +335,7 @@ def settlement(g, exe=None, case=None, before=None, defense=1., charged=False, p
         write(g, status + 24072, "B", active)
     if before:
         before(g, h, zone)
+    zone_snapshot = bytes(g.cpu.mem_read(zone, 10))
     # GU applies paralysis enhancement and truncates each contact independently.
     damage = sum(max(1, int(n * defense * (1.1 if case and active & 4 else 1))) for n in amounts)
     if exe:
@@ -349,7 +352,7 @@ def settlement(g, exe=None, case=None, before=None, defense=1., charged=False, p
         g.run(0x97DDC, enemy, until=0x9A828)
         assert g.get(status + 880) == 3000-damage and g.half(status + 994) == 500-damage, (case, g.get(status+880), g.half(status+994))
     if case:
-        assert g.half(zone) == physical * 0x101 and g.half(h+80) == getattr(g, "expected_status", 9)
+        assert bytes(g.cpu.mem_read(zone, 10)) == zone_snapshot and g.half(h+80) == getattr(g, "expected_status", 9)
         return
     if charged:
         assert g.half(h+56) == 50 and g.half(h+80) == 25
@@ -382,8 +385,9 @@ def paired_handicraft(g, late=False, capped=False):
 
     def check(main, maximum, secondary, limit):
         assert (g.get(a + 10100), g.get(a + 10104)) == (main, maximum)
-        data = struct.unpack("<6I", g.cpu.mem_read(gauge, 24))
-        assert data == (1, a, secondary, limit, main, maximum), data
+        # The reentrant paired component binds the gauge to the active cEquip.
+        data = struct.unpack("<7I", g.cpu.mem_read(gauge, 28))
+        assert data == (1, a, eq, secondary, limit, main, maximum), data
 
     check(base, base, 275, 275)
     if late:

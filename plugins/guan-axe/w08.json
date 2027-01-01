@@ -1,0 +1,54 @@
+{
+  "weapon": 8,
+  "archive": "arc\\adam\\guan_axe",
+  "equipments": [
+    {
+      "id": 200,
+      "name": {
+        "default": "绝帝征剑斧【圣王】",
+        "jpn": "絶帝征剣斧【聖王】",
+        "chT": "絕帝征劍斧【聖王】",
+        "eng": "Guanzorumu's Reign"
+      },
+      "details": {
+        "default": "帝征龙的黑金剑斧。斧与剑皆能引发爆破。\r\n爆破 20　强击瓶",
+        "jpn": "帝征龍の黒金の剣斧。\r\n爆破 20　強撃ビン",
+        "chT": "帝征龍的黑金劍斧。斧與劍皆能引發爆破。\r\n爆破 20　強擊瓶",
+        "eng": "A black and gold blade of Guanzorumu.\r\nBlast 20 in both modes.\r\nPower Phial."
+      },
+      "model": "weapon\\adam\\guan_axe\\wi760",
+      "pwl": {
+        "gmk_mot_no": 20,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [0, 0, 0, 0]
+      },
+      "sound_request": 157,
+      "sound_material": 1,
+      "sort_id": 200,
+      "rarity": 9,
+      "limit_level": 0,
+      "price": 60000,
+      "named": 0,
+      "special_skill": 0,
+      "shop": false,
+      "forge_recipe": {
+        "materials": [[1570, 5], [1576, 2], [1085, 3], [1553, 1]],
+        "keys": [2, 0, 0, 0]
+      },
+      "element": 9,
+      "bin_type": 0,
+      "levels": [
+        {
+          "attack": 360,
+          "affinity": 0,
+          "slots": 0,
+          "sharpness_type": 94,
+          "sharpness_level": 10,
+          "element_value": 20,
+          "bin_element_value": 0
+        }
+      ]
+    }
+  ]
+}

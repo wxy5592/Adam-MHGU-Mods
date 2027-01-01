@@ -7,6 +7,7 @@ pub(in crate::skills) struct Modifiers {
     flat: Cell<i16>,
     affinity: Cell<i32>,
     elements: Cell<f32>,
+    cap_fire: Cell<bool>,
     status: Cell<f32>,
     process_status: Cell<bool>,
     hiden_factor: Cell<f32>,
@@ -63,6 +64,10 @@ impl Modifiers {
     pub(in crate::skills) fn scale_elements(&self, factor: f32) {
         self.elements.set(self.elements.get() * factor);
     }
+
+    pub(in crate::skills) fn cap_fire(&self) {
+        self.cap_fire.set(true);
+    }
 }
 
 // E1FE4 recomputes raw (E23C8) and both attributes (E2DB4) before affinity
@@ -81,6 +86,7 @@ pub(super) unsafe extern "C" fn stats(
             flat: Cell::new(0),
             affinity: Cell::new(0),
             elements: Cell::new(1.0),
+            cap_fire: Cell::new(false),
             status: Cell::new(1.0),
             process_status: Cell::new(false),
             hiden_factor: Cell::new(1.),
@@ -106,6 +112,7 @@ pub(super) unsafe extern "C" fn stats(
             && attack.get() == 0
             && affinity == 0
             && factor == 1.0
+            && !modifiers.cap_fire.get()
             && !modifiers.process_status.get()
         {
             return original(calc, actor);
@@ -143,8 +150,14 @@ pub(super) unsafe extern "C" fn stats(
             && super::blade::pause_copy(calc, (&raw const modifiers) as u32)
             && *((calc + 1288) as *const u32) == actor;
         for (offset, base_offset, color_offset) in [(834, 342, 960), (836, 344, 964)] {
-            let amount = value(offset);
             let kind = value(offset - 4);
+            // E2DB4 caps at 128, but 203ADC only transports seven bits.
+            if modifiers.cap_fire.get() && kind == 1
+                && value(offset) == 128 && value(base_offset) < 128
+            {
+                set(offset, base_offset, color_offset, 127);
+            }
+            let amount = value(offset);
             let status = (6..=9).contains(&kind) && modifiers.process_status.get();
             if (1..=9).contains(&kind) && amount > 0 && (amount < 127 || status) {
                 // 203ADC encodes each amount in 7 bits. Never turn a bonus
@@ -250,13 +263,25 @@ unsafe extern "C" fn skills_critical_value(actor: u32, contact: u32, bits: u32) 
     if let Some((effect, code)) = flash.get()
         && unsafe { mhgu_sdk::weapon::style::hunter::local() } == Some(actor)
     {
-        unsafe {
-            let point = &*((contact + 32) as *const [f32; 3]);
-            super::party::visuals::point(actor, effect, code, *point);
-            crate::skills::garou::impact(actor, point);
+        // GU can roll again on a temporary copy of this contact. All rolls
+        // keep their own multiplier, but only one sends and renders the flash.
+        let payload = u32::from(effect) | (u32::from(code) << 16);
+        if !mhgu_sdk::combat::affinity::defer_once(actor, critical_flash, payload) {
+            unsafe { critical_flash(actor, contact, payload) }
         }
     }
     multiplier.get().to_bits()
+}
+
+#[cfg(skill_fx)]
+unsafe extern "C" fn critical_flash(actor: u32, contact: u32, payload: u32) {
+    // Use the original hit supplied by the SDK. A copied roll's stack frame
+    // has already returned when the merged result is available.
+    unsafe {
+        let point = *((contact + 32) as *const [f32; 3]);
+        super::party::visuals::point(actor, payload as u16, (payload >> 16) as u8, point);
+        crate::skills::garou::impact(actor, &point);
+    }
 }
 
 core::arch::global_asm!(

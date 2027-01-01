@@ -388,16 +388,42 @@ pub fn static_prop(o: &MeshGroup, names: &[String]) -> Result<Vec<u8>> {
             vb.u16(f16::from_f32(x).to_bits());
         }
     }
-    static_model(&o.vertices, &single_group(o), names, vb, StaticDraw::PROP)
+    static_model(
+        &o.vertices,
+        &single_group(o),
+        names,
+        vb,
+        StaticDraw::PROP,
+        false,
+    )
 }
 
-/// GU's model particles with vertex colour use IANonSkinBC, as in cm153_000.
+/// Legacy linear 0..127 RGB encoding for existing template-based callers.
 pub fn static_colored(
     o: &MeshGroup,
     names: &[String],
     colors: Option<&[[f32; 4]]>,
 ) -> Result<Vec<u8>> {
     static_colored_parts(&o.vertices, &single_group(o), names, colors)
+}
+
+/// A single group of model-particle draws. Missing colors select neutral white.
+pub fn particle_mesh(
+    o: &MeshGroup,
+    names: &[String],
+    colors: Option<&[[u8; 4]]>,
+) -> Result<Vec<u8>> {
+    particle_parts(&o.vertices, &single_group(o), names, colors)
+}
+
+/// The particle shader decodes UNORM8 x as x / (1.001 - x) for RGB.
+/// Invert that operation for linear colors and pass alpha through unchanged.
+pub fn particle_rgba([r, g, b, a]: [f32; 4]) -> [u8; 4] {
+    let [r, g, b] = [r, g, b].map(|c| {
+        let c = c.clamp(0., 1.);
+        (255. * 1.001 * c / (1. + c)).round() as u8
+    });
+    [r, g, b, (255. * a.clamp(0., 1.)).round() as u8]
 }
 
 /// Each static draw has an independent group ID and material slot. GU model
@@ -426,6 +452,32 @@ pub fn static_colored_parts(
     names: &[String],
     colors: Option<&[[f32; 4]]>,
 ) -> Result<Vec<u8>> {
+    // Keep the original linear encoding for existing callers such as MHXR.
+    colored_parts(vertices, parts, names, colors, false, |c| {
+        StageVertex::encode_rgba(c.unwrap_or([1.; 4]))
+    })
+}
+
+/// Write pre-encoded colors and preserve each draw's material and group ID.
+/// Groups may be sparse. Use `particle_rgba` for linear color inputs.
+pub fn particle_parts(
+    vertices: &[Vertex],
+    parts: &[StaticPart<'_>],
+    names: &[String],
+    colors: Option<&[[u8; 4]]>,
+) -> Result<Vec<u8>> {
+    let white = particle_rgba([1.; 4]);
+    colored_parts(vertices, parts, names, colors, true, |c| c.unwrap_or(white))
+}
+
+fn colored_parts<T: Copy>(
+    vertices: &[Vertex],
+    parts: &[StaticPart<'_>],
+    names: &[String],
+    colors: Option<&[T]>,
+    sparse_groups: bool,
+    encode: impl Fn(Option<T>) -> [u8; 4],
+) -> Result<Vec<u8>> {
     ensure!(
         colors.is_none_or(|c| c.len() == vertices.len()),
         "effect vertex color count mismatch"
@@ -440,13 +492,16 @@ pub fn static_colored_parts(
         vb.u32(x | y << 10 | z << 20 | 3 << 30);
         vb.u16(f16::from_f32(v.uv.x).to_bits());
         vb.u16(f16::from_f32(v.uv.y).to_bits());
-        let [r, g, b, a] = colors.map_or([1.; 4], |c| c[i]);
-        // Retail neutral white is 7f 7f 7f ff. VertexAlpha has its own
-        // UNORM8 input at byte 23, independent of the RGB gain.
-        vb.extend([r, g, b].map(|c| (127. * c.clamp(0., 1.)).round() as u8));
-        vb.push((255. * a.clamp(0., 1.)).round() as u8);
+        vb.extend(encode(colors.map(|c| c[i])));
     }
-    static_model(vertices, parts, names, vb, StaticDraw::EFFECT)
+    static_model(
+        vertices,
+        parts,
+        names,
+        vb,
+        StaticDraw::EFFECT,
+        sparse_groups,
+    )
 }
 
 /// Model-space static stage vertex (`IANonSkinBC`, 24 bytes).
@@ -678,6 +733,7 @@ fn static_model(
     names: &[String],
     vb: Vec<u8>,
     format: StaticDraw,
+    sparse_groups: bool,
 ) -> Result<Vec<u8>> {
     let mut b = Bounds::default();
     for v in vertices {
@@ -743,7 +799,7 @@ fn static_model(
     let mut groups = Vec::with_capacity(32 * group_count);
     for (index, (id, group)) in bounds.into_iter().enumerate() {
         ensure!(
-            usize::from(id) == index,
+            sparse_groups || usize::from(id) == index,
             "missing static draw group {index}"
         );
         groups.u32(u32::from(id));
@@ -784,4 +840,67 @@ fn static_model(
         out.extend(data);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn particle_rgb_inverts_shader_decode_without_changing_alpha() {
+        assert_eq!(
+            particle_rgba([1., 109. / 255., 25. / 255., 0.5]),
+            [128, 76, 23, 128]
+        );
+        for byte in 0..=255u8 {
+            let source = f32::from(byte) / 255.;
+            let [r, g, b, alpha] = particle_rgba([source; 4]);
+            assert_eq!((g, b, alpha), (r, r, byte));
+            let x = f32::from(r) / 255.;
+            assert!((x / (1.001 - x) - source).abs() < 0.008);
+        }
+    }
+
+    #[test]
+    fn particle_mesh_preserves_encoded_colors_and_sparse_group_ids() -> Result<()> {
+        let mesh = MeshGroup {
+            vertices: [Vec3::ZERO, Vec3::X, Vec3::Y]
+                .into_iter()
+                .map(|position| Vertex {
+                    position,
+                    normal: Vec3::Z,
+                    uv: Vec2::ZERO,
+                    tangent: Vec3::X,
+                    bitangent: Vec3::Y,
+                    bones: [0; 4],
+                    weights: [0.; 4],
+                })
+                .collect(),
+            strips: BTreeMap::from([(0, vec![0, 1, 2])]),
+        };
+        let names = ["flash".into()];
+        let word = |out: &[u8], offset: usize| {
+            u32::from_le_bytes(out[offset..offset + 4].try_into().unwrap()) as usize
+        };
+        let rgba = |out: &[u8], i: usize| {
+            let at = word(out, 0x34) + 24 * i + 20;
+            <[u8; 4]>::try_from(&out[at..at + 4]).unwrap()
+        };
+        let neutral = particle_mesh(&mesh, &names, None)?;
+        assert_eq!(rgba(&neutral, 0), [128, 128, 128, 255]);
+        let legacy = static_colored(&mesh, &names, None)?;
+        assert_eq!(rgba(&legacy, 0), [127, 127, 127, 255]);
+        let colors = [[0; 4], [128, 76, 23, 128], [128, 128, 128, 254]];
+        assert!(particle_mesh(&mesh, &names, Some(&colors[..2])).is_err());
+        let mut parts = single_group(&mesh);
+        parts[0].group = 51;
+        let out = particle_parts(&mesh.vertices, &parts, &names, Some(&colors))?;
+        assert_eq!(word(&out, word(&out, 0x28)), 51);
+        assert_eq!(word(&out, word(&out, 0x30) + 4) & 0xfff, 51);
+        for (i, color) in colors.iter().enumerate() {
+            assert_eq!(rgba(&out, i), *color);
+        }
+        assert!(static_colored_parts(&mesh.vertices, &parts, &names, None).is_err());
+        Ok(())
+    }
 }

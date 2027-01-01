@@ -1,6 +1,6 @@
 use mhfz_sdk::motion::{MotionBanks, sprint_sheathe};
 use mhgu_sdk::{
-    sync::Shared,
+    hunter::party::HunterStates,
     weapon::style::{PASS, action, movement},
 };
 
@@ -55,19 +55,15 @@ impl Roll {
     }
 }
 
-static ROLL: Shared<Option<(u32, Roll)>> = Shared::new(None);
+static ROLL: HunterStates<Option<Roll>> = HunterStates::new(|| None);
 
 fn saved_roll(player: u32) -> Option<Roll> {
-    ROLL.with(|saved| {
-        saved
-            .filter(|(owner, _)| *owner == player)
-            .map(|(_, roll)| roll)
-    })
+    ROLL.with(player, |saved| *saved)
 }
 
 pub(super) unsafe fn capture_roll(player: u32) {
     let roll = unsafe { Roll::sample(player) };
-    ROLL.with(|saved| *saved = Some((player, roll)));
+    ROLL.with(player, |saved| *saved = Some(roll));
 }
 
 pub(super) unsafe fn keep_roll(player: u32) {
@@ -77,11 +73,7 @@ pub(super) unsafe fn keep_roll(player: u32) {
 }
 
 pub(super) fn clear_roll(player: u32) {
-    ROLL.with(|saved| {
-        if saved.is_some_and(|(owner, _)| owner == player) {
-            *saved = None;
-        }
-    });
+    ROLL.remove(player);
 }
 
 // 2ACFA4's first instruction is `vldr s1, [pc, #8]`, which Switch Forge's
@@ -112,7 +104,7 @@ unsafe fn start_roll(player: u32) -> u32 {
         fn mhgu_gs_start_roll(player: u32, entry: u32) -> u32;
     }
     unsafe {
-        if crate::battle::local(player)
+        if crate::battle::controlled(player)
             && action::current(player) == (1, 6)
             && let Some(roll) = saved_roll(player)
         {
@@ -136,9 +128,8 @@ pub(super) unsafe fn aim(p: u32, branch: u16) {
         let delta = direction.wrapping_neg() as i16;
         let turn = match branch {
             87 | 88 => delta,
-            // The uppercut uses the left/right sectors (8172C3D4).
-            86 if !(0x2000..=0x6000).contains(&delta.unsigned_abs()) => return,
             _ if delta == 0 || delta == i16::MIN => return,
+            85 | 86 => delta.clamp(-0x1000, 0x1000),
             _ => delta.signum() * 0x1000,
         };
         movement::turn(p, turn as u16);
@@ -215,7 +206,7 @@ unsafe fn equipment_grip(gear: u32, player: u32, weapon: u32) -> u32 {
         if player != 0
             && weapon == 0
             && at::<f32>(player, 1268) > 0.
-            && (crate::battle::local(player) || crate::battle::peer_action(player))
+            && (crate::battle::controlled(player) || crate::battle::peer_action(player))
         {
             // FZ 819070E2 keeps these grips until its interpolation clock
             // (+516) finishes. GU's matching clock is +1268; LMT events take

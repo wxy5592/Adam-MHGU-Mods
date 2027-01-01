@@ -1,5 +1,7 @@
 # 开发指引
 
+> 当前分目录版以[构建说明](build.md)和[发布单元](../RELEASE-CONTENTS.md)为准。本页保留各批次开发记录，历史整合命令依赖原批次的本地输入。
+
 [文档导航](README.md) · [本地环境与打包](build.md) · [编号约定](content-ids.md) · [回归与交付](validation.md)
 
 除非用户明确指定例外，边境技能默认必须在联机环境下生效。分别记录双端离线回放和双机实测结果。涉及怪物时核对自己控怪、队友控怪及换控后的实际结算。
@@ -44,12 +46,12 @@
 | 技能、队友特效、刹那、防御 | [技能](../plugins/forntier-skills/README.md)、[战斗组件](../plugins/forntier-skills/README.md)。同一次打包产出注册与战斗两份 ZIP，武器纹章启用刹那时另需战斗组件，无须技能注册器。 |
 | 面板物攻、切换武器 | [游戏平衡](../plugins/game-balance/README.md)。确认关、固定值和原始武器浮动，技能后再限值，检查主副手、换槽、联机与旧值回读。 |
 | 道具、道具箱 | [道具流程](../plugins/extra-items/README.md)与[道具箱回放](#扩展道具箱)。检查四份清单、原版保存、扩展库存、冲突和迁移。 |
-| 猎人装备组合扩页 | [装备箱与装备组合](../plugins/equipment-vault/README.md)和[组合回放](#猎人装备组合扩页)。核对原版第 40 套、扩展第 41 套、角色隔离、保存及与道具箱共存。 |
+| 猎人装备组合扩页 | [标准 SDK 与组合](guide/equipment.md) |
 | 武器设置、四个功能包、八个控制器 | [公共组件](../plugins/paired-weapons/README.md)、[武器配套](porting/weapons.md#weapon-companions)。逐个加载受影响的插件与控制器，验证未安装时回退、旧设置、角色切换和组合。 |
 
 ### 构建前置与顺序
 
-按[发行目录对照](adam.md#按需安装)命名游戏目录和 ZIP。前缀 `Adam-0-` 用于 SDK，`Adam-1-` 用于共享组件与武器配套，`Adam-2-` 用于具体玩法。保持源码路径、NRO 和存档键稳定。控制器依[文件覆盖规则](adam.md#加载顺序)排在所有同路径武器包之后。[装备箱与装备组合](../plugins/equipment-vault/README.md)同时提供独立包并纳入合集，保留测试版说明。只重新封装已验证的 SDK 或装备测试包时，可给对应打包命令追加 `--reuse-nro`。
+使用[分目录布局](adam.md#按需安装)。旧版独立装备组合测试插件已移出。
 
 从独立仓库根执行，准备[本地环境](build.md#本地输入和构建)。本工作区的 PowerShell 示例中可将 `python` 换为 `& $python`，`$sdk` 只指向当前标准版 `mhgu-sdk.nro`。先确认 `mhgu/main.elf` 和 Rust、Forge、Python、Unicorn 可用。首次构建还需 `MHFZ_DAT` 和 `MHGU_ROMFS`。先构建 Adam SDK，按[控制器流程](porting/weapons.md#weapon-companions)准备同批八份控制器和 ELF。技能首次构建或资源变化时给下方技能打包命令追加 `--effect-bin "$env:MHFZ_DAT/effect.bin" --romfs "$env:MHGU_ROMFS"`。纹章资源变化时给武器打包命令追加 `--effects`。测试专用的无特效包和诊断构建不能用于发布。
 
@@ -57,7 +59,7 @@
 python -B -X utf8 plugins/adam-sdk-runtime/package.py
 python -B -X utf8 plugins/forntier-skills/package.py
 python -B -X utf8 plugins/extra-items/package.py
-python -B -X utf8 plugins/equipment-vault/package.py
+
 python -B -X utf8 plugins/game-balance/package.py
 python -B -X utf8 plugins/paired-weapons/package.py
 ~~~
@@ -69,7 +71,7 @@ python -B -X utf8 plugins/adam-sdk-runtime/tests/verify_runtime.py --sdk $sdk --
 python -B -X utf8 plugins/forntier-skills/tests/verify_skills.py $sdk --only menu
 python -B -X utf8 plugins/forntier-skills/tests/verify_setsuna.py $sdk
 python -B -X utf8 plugins/extra-items/tests/verify.py $sdk
-python -B -X utf8 plugins/equipment-vault/tests/verify.py $sdk
+
 python -B -X utf8 plugins/paired-weapons/tests/verify_components.py $sdk
 python -B -X utf8 plugins/game-balance/tests/verify.py $sdk
 python -B -X utf8 tools/package_adam.py
@@ -462,13 +464,13 @@ GU 1.4 村庄和任务菜单的「选项」索引分别为 14 和 10。插件核
 
 ## 猎人装备组合扩页
 
-[equipment-vault](../plugins/equipment-vault/README.md) 独立构建，依赖标准 SDK 和 Adam SDK。第 41 套起使用角色独立文件。见[入口、存档和限制](../plugins/equipment-vault/开发记录.md)。构建后运行 `python plugins/equipment-vault/tests/verify.py $sdk`，检查原版套装、自动翻页、装备格变动、异常保存和道具箱共存。单包不含 SDK，也不覆盖原有 NRO。
+猎人装备箱和装备组合由[随包标准 SDK](../plugins/mhgu-sdk-runtime/README.md)提供。见[容量与迁移](guide/equipment.md)。
 
 ## 扩展道具箱
 
 移植边境道具先读[单件移植流程](../plugins/extra-items/README.md)和[原版道具索引](mhfz-items.md)。按名称查出 F 编号，再查既有 GU 定义和实际效果。原表解析与检索回归使用 `python -X utf8 tools/tests/verify_mhfz_item_index.py`。
 
-[extra-items](../plugins/extra-items/README.md) 由 [额外存档和新版道具箱](../plugins/extra-items/src/vault/mod.rs) 与 [新增道具注册表](../plugins/extra-items/src/items/mod.rs) 组成。新增道具参照[新增道具规范](../plugins/extra-items/新增道具规范.md)。运行需要标准 SDK 和 Adam SDK，双持可选。针对库存先读[迁移与存档](../plugins/extra-items/README.md)，按[道具验收](../plugins/extra-items/README.md)准备当次依赖。升级时将 item-vault 移出 mods，保留原有 item-vault-*.bin 和备份，停用旧版 999-ItemBox，保留同批 system 与 itembox_999.bin。运行以下命令，`$sdk` 指向已安装的标准版 NRO，`$mods` 为游戏 mods 目录。回放同时读取本次构建的双持 NRO。
+[扩展道具](../plugins/extra-items/README.md)通过[新增道具注册表](../plugins/extra-items/src/items/mod.rs)提供 4 件商店道具。库存和存档由[标准 SDK](../plugins/mhgu-sdk-runtime/README.md)负责。回放时 `$sdk` 指向同版标准运行时，`$mods` 为本地模组目录。
 
 ```powershell
 python plugins/adam-sdk-runtime/package.py

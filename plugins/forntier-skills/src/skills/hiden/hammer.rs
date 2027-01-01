@@ -1,6 +1,7 @@
 //! T133, E321. One instant strike per qualifying w02 release.
 use super::{Event, Source, equipment};
 use crate::skills::buildup::Owner;
+use mhfz_sdk::flavor::hammer::Snapshot;
 use mhgu_sdk::{
     sync::Shared,
     weapon::style::{action, hunter},
@@ -60,13 +61,8 @@ fn in_window(timer: f32, step: i32) -> bool {
 pub(in crate::skills) unsafe fn play(actor: u32, variant: u16) {
     use mhgu_sdk::weapon::style::{
         movement,
-        particle::{self, Anchor, Bank},
+        particle::{self, Anchor},
     };
-    const ROUTES: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/target/skills-fx/hiden.bin"
-    ));
-    static BANK: Bank = Bank::new(cr"effect\frontier_hiden\particles", ROUTES);
     if variant != 0 || !unsafe { hunter::in_displayed_area(actor) } {
         return;
     }
@@ -75,7 +71,7 @@ pub(in crate::skills) unsafe fn play(actor: u32, variant: u16) {
         let matrix = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
         let point = [matrix[12], matrix[13] + 30., matrix[14]];
         if point.iter().all(|v| v.is_finite()) {
-            unsafe { BANK.emit(1, Anchor::RotatedWorld(point, [0, movement::yaw(actor), 0])) };
+            unsafe { super::BANK.emit(1, Anchor::RotatedWorld(point, [0, movement::yaw(actor), 0])) };
         }
     }
 }
@@ -88,11 +84,29 @@ unsafe fn advance() {
     let a = owner.actor;
     let area = unsafe { hunter::area(a) };
     let (group, slot) = unsafe { action::current(a) };
-    let step = unsafe { charge_step(a) };
+    let custom = action::custom_id(group, slot);
+    let view = custom.map_or(0, |id| Snapshot::for_slot(a, id));
+    let step = if custom.is_some() { 0 } else { unsafe { charge_step(a) } };
     let elapsed = unsafe { *((a + 11124) as *const f32) };
     let (refresh, _flash) = STATE.with(|state| {
         let was = state.is_some_and(|old| old.instant);
         let old = state.filter(|s| s.owner == owner && s.area == area);
+        if custom.is_some() {
+            // The controller knows the exact 30 Hz charge clock and permitted
+            // follow-ups. Accept a release once, only after observing charge
+            // on this actor, equipment and area. Never reuse GU +11124.
+            let charging = matches!((view & 255).wrapping_sub(1), 3 | 4 | 12..=14 | 29 | 30 | 33 | 42 | 49);
+            let ready = old.is_some_and(|s| s.step == -1 || s.instant && s.action >= 0x8000);
+            let instant = ready && view & 256 != 0;
+            *state = (charging || instant).then_some(State {
+                owner,
+                area,
+                action: slot,
+                step: if charging { -1 } else { 0 },
+                instant,
+            });
+            return (was != instant, instant && !was);
+        }
         let start = group == 16 && release(slot) && old.is_some_and(|s| in_window(elapsed, s.step));
         let instant = start
             || group == 16
@@ -131,6 +145,8 @@ pub(super) unsafe fn apply(event: Event<'_>) {
                 && unsafe { Owner::current(actor) } == Some(s.owner)
                 && unsafe { hunter::area(actor) } == s.area
                 && unsafe { action::current(actor) } == (16, s.action)
+                && action::custom_id(16, s.action)
+                    .is_none_or(|id| Snapshot::for_slot(actor, id) & 256 != 0)
             {
                 modifiers.post_hiden(130);
             }

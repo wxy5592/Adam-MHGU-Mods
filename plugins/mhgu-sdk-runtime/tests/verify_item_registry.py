@@ -149,7 +149,7 @@ def verify_box_sort(g, box):
 
 
 def main():
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     g = Game(elf)
     g.inline_hooks |= {
         0x19355C, 0x19222C, 0x1943D4, 0x194408, 0x19443C, 0x194460,
@@ -199,7 +199,8 @@ def main():
     # 1. Zero-registration passthrough: no lazy item hooks installed yet.
     assert 0x19222C not in g.hooks
     assert 0x19443C not in g.hooks
-    assert {0x19A55C, 0x19E180, 0x19E0AC, 0x199AE4, 0x6FA514, 0x72FA38}.isdisjoint(g.hooks)
+    assert {0x19A55C, 0x199AE4} <= g.hooks.keys()
+    assert {0x19E180, 0x19E0AC, 0x6FA514, 0x72FA38}.isdisjoint(g.hooks)
     assert 0xB84114 not in g.hooks
     assert g.run(fn_is_native, 1) == 1
     assert g.run(fn_is_native, 2990) == 1
@@ -222,6 +223,11 @@ def main():
     # 3. Convention-directory JSON scan on sItemData::init (0x19355C).
     g.files["app:/nativeNX/table/item/frontier.json"] = json.dumps({
         "items": [{
+            "id": 3000,
+            "name": "Test consumable",
+            "description": "Visible in the item selector.",
+            "show_window": True,
+        }, {
             "id": 3001,
             "name": {"eng": "Howling Cortex", "chS": "极吼重壳"},
             "description": {"eng": "Charged zinogre shell.", "chS": "蕴含极雷的厚重甲壳。"},
@@ -254,7 +260,12 @@ def main():
     assert g.get(row_3001 + 8) == 3001
     assert g.cpu.mem_read(row_3001 + 12, 3) == bytes([0, 9, 99])
     assert struct.unpack_from("<H", g.cpu.mem_read(row_3001 + 16, 2))[0] == 3001
-    assert g.cpu.mem_read(row_3001 + 21, 1)[0] == 1  # mShowWindow
+    assert g.cpu.mem_read(row_3001 + 21, 1)[0] == 0  # mShowWindow
+    # Run GU's selector predicate without special skill overrides.
+    g.stub(0x275A30, lambda *_: 0)
+    g.stub(0x26FE08, lambda *_: 0)
+    assert g.run(0x194250, s_item, 3001, 0) == 0
+    assert g.run(0x194250, s_item, 3000, 0) == 1
     assert g.cpu.mem_read(row_3001 + 24, 2) == bytes([12, 4])  # mIconType, mIconCol
     assert g.get(row_3001 + 28) == 4200
     assert g.get(row_3001 + 32) == 42000
@@ -487,6 +498,7 @@ def verify_item_manifests(elf: bytes, directory: Path) -> dict[int, str]:
         assert g.run(fn_is_registered, item_id) == 1, f"item {item_id} not registered"
         row = g.run(0x192530, r_item, item_id)
         assert row != 0 and g.get(row + 8) == item_id
+        assert g.cpu.mem_read(row + 21, 1)[0] == entry.get("show_window", False), item_id
         for index, lang in enumerate(languages):
             g.cpu.mem_write(scene + 165, bytes([index]))
             for offset, field in enumerate(("name", "description")):

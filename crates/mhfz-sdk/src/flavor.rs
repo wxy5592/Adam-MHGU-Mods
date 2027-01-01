@@ -148,11 +148,18 @@ pub fn magnet_cut(actor: u32, shape: u32) -> u32 {
         .map_or(0, |api| (api.0)(actor, shape))
 }
 
-// Last free FWP1 bits before DB01. A clear bit retains legacy half wear.
+// A clear bit retains legacy half wear.
 pub const DUAL_WEAR: u32 = 755;
 pub const TONFA_WEAR: u32 = 756;
+// 128 + sigil row 232 is already a Setsuna bit. DB01 begins at 768.
+pub const LBG_DAY: u32 = 757;
+pub const LBG_JUST: u32 = 758;
+pub const HAMMER_DAY: u32 = 759;
+pub const HAMMER_SWING: u32 = 760;
 pub mod component;
+pub mod hammer;
 pub mod hiden;
+pub mod light;
 pub mod travel;
 
 /// Live local defense overflow. Independent of WFL1 and its saved settings.

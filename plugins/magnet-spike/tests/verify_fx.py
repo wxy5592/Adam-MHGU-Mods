@@ -19,14 +19,14 @@ def verify():
                 path.write_bytes(data)
         # Each batch has its own native allocator and particle state.
         count = sum(kind == 0x6D5AE854 for _, kind in resources)
-        assert count == 1373
+        assert count == 1356
         for start in range(0, count, 200):
             verify_layers(Path(staging), resources, range(start, min(start + 200, count)))
     print("Magnet Spike: native shot, mark, guard, repel, boost, evade, impact and bind effects draw")
 
 
 def verify_layers(staging, resources, layers):
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
     exports = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(exports[callback], MANAGER)

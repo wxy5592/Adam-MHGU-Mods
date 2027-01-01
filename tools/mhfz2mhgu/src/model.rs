@@ -17,7 +17,7 @@ pub fn static_mesh(o: &Object<'_>) -> Result<MeshGroup> {
     extract_mesh(o, None, TextureV::Flip)
 }
 
-fn extract_mesh(o: &Object<'_>, rig: Option<&Rig>, texture_v: TextureV) -> Result<MeshGroup> {
+pub fn extract_mesh(o: &Object<'_>, rig: Option<&Rig>, texture_v: TextureV) -> Result<MeshGroup> {
     o.validate_geometry()?;
     let positions = &o.positions().context("missing FMOD positions")?.values;
     let normals = &o.normals().context("missing FMOD normals")?.values;
@@ -179,6 +179,17 @@ pub fn convert(source: &[u8], rig: &Rig, texture_v: TextureV) -> Result<Vec<u8>>
 
 /// Keep all skeleton IDs so both weapon parts can use the same LMT.
 pub fn convert_part(source: &[u8], rig: &Rig, texture_v: TextureV, root: Option<usize>) -> Result<Vec<u8>> {
+    convert_objects(source, rig, texture_v, root, |_| true)
+}
+
+/// Select authored FMOD objects before splitting the rig into hand models.
+pub fn convert_objects(
+    source: &[u8],
+    rig: &Rig,
+    texture_v: TextureV,
+    root: Option<usize>,
+    include: impl Fn(usize) -> bool,
+) -> Result<Vec<u8>> {
     let f = Fmod::parse(source)?;
     let names = f
         .materials()
@@ -188,6 +199,7 @@ pub fn convert_part(source: &[u8], rig: &Rig, texture_v: TextureV, root: Option<
     let objects = f
         .objects()
         .enumerate()
+        .filter(|(i, _)| include(*i))
         .map(|(i, o)| {
             extract_mesh(o, Some(rig), texture_v).with_context(|| format!("FMOD object {i}"))
         })

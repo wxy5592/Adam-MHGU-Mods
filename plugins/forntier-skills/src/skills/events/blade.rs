@@ -29,17 +29,50 @@ pub(super) unsafe fn pause_copy(calc: u32, sp: u32) -> bool {
         && unsafe { ((calc - 20) as *const [u32; 4]).read() == [0, 0x8000, 0, 0] }
 }
 
+// E690C keeps the current element multiplier in s16 and the input in
+// [r8]. E3750 holds the fire resistance subtotal in s26. Adjust before
+// GU caps, colors, mealtime effects and special fixed-value overrides.
+#[repr(C)]
+struct ElementFrame {
+    factor: f32,
+    s17: u32,
+    resist: f32,
+    s27: u32,
+    r4: u32,
+    r7: u32,
+    input: *const f32,
+    lr: u32,
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn skills_equipment_lookup(calc: u32, skill: u32, lr: u32, sp: u32) -> u32 {
     let caller = lr.wrapping_sub(forge::mem::text_addr());
-    if skill == 83
+    let original: unsafe extern "C" fn(u32, u32) -> u32 =
+        unsafe { core::mem::transmute(EQUIPMENT) };
+    let element = matches!(
+        (skill, caller),
+        (45, 0xe3a90) | (62, 0xe6b48) | (61, 0xe6b7c) | (63, 0xe6bbc)
+    );
+    let recoil = matches!((skill, caller), (102, 0xe7324) | (103, 0xe7340));
+    let load = skill == 137 && matches!(caller, 0xe2310 | 0xe6064 | 0xe743c);
+    if skill == 83 || recoil || load
+        || element
         || matches!(caller, 0xe2400..=0xe2464 | 0xe2c70 | 0xe2c84 | 0xe2d18 |
         0xe2af0..=0xe2b2c | 0xe3270..=0xe32d4 | 0xe4068..=0xe40b8 | 0xe4474 | 0xe4488 | 0xe44e0)
     {
+        let actor = if element {
+            let frame = unsafe { &*(sp as *const ElementFrame) };
+            if skill == 45 { frame.r7 } else { frame.r4 }
+        } else {
+            0
+        };
         let suppress = Protection::default();
         let grant = Protection::default();
+        let rank = Cell::new(0);
         unsafe {
             emit(Event::EquipmentSkill {
+                actor,
+                rank: &rank,
                 calc,
                 skill,
                 caller,
@@ -52,12 +85,48 @@ unsafe extern "C" fn skills_equipment_lookup(calc: u32, skill: u32, lr: u32, sp:
         if suppress.granted() {
             return 0;
         }
+        if recoil && skill == 102 && matches!(rank.get(), 4 | 6) {
+            // E7314 saves the raw recoil in r6. Let GU's own -3 branch
+            // run once with the excess deducted, before barrel effects
+            // and the native 0..11 clamp. Never adjust another caller.
+            let base = forge::mem::text_addr();
+            if unsafe { ((base + 0xe7314) as *const u32).read() } == 0xe1a06000
+                && unsafe { ((base + 0xe732c) as *const u32).read() } == 0xe30f0ffd
+            {
+                let saved = sp as *mut u32;
+                unsafe { saved.write(saved.read().wrapping_sub(rank.get() - 3)) };
+                return 1;
+            }
+        }
+        if element && rank.get() > 0 {
+            let frame = unsafe { &mut *(sp as *mut ElementFrame) };
+            if skill == 45 {
+                if rank.get() == 2 {
+                    frame.resist += 10.;
+                }
+                return 1;
+            }
+            let factor = if rank.get() == 2 { 1.2 } else { 1.1 };
+            if skill == 63 {
+                // Both positive checks declined. GU will still multiply
+                // song and equipment effects, then apply its 1.20 cap.
+                frame.factor *= factor;
+                return 0;
+            }
+            if unsafe { original(calc, skill) } == 0 {
+                return 0;
+            }
+            let (native, flat) = if skill == 62 { (1.05, 4.) } else { (1.1, 6.) };
+            let value = unsafe { frame.input.read() };
+            return u32::from(
+                value * (frame.factor * native).min(1.2) + flat
+                    >= value * (frame.factor * factor).min(1.2),
+            );
+        }
         if grant.granted() {
             return 1;
         }
     }
-    let original: unsafe extern "C" fn(u32, u32) -> u32 =
-        unsafe { core::mem::transmute(EQUIPMENT) };
     unsafe { original(calc, skill) }
 }
 
@@ -95,7 +164,26 @@ core::arch::global_asm!(
 skills_equipment:
     mov r2,lr
     mov r3,sp
-    b skills_equipment_lookup
+    cmp r1,#102
+    beq 3f
+    cmp r1,#45
+    beq 4f
+    cmp r1,#61
+    blo skills_equipment_lookup
+    cmp r1,#63
+    bhi skills_equipment_lookup
+4:  push {r4,r7,r8,lr}
+    vpush {d13}
+    vpush {d8}
+    mov r3,sp
+    bl skills_equipment_lookup
+    vpop {d8}
+    vpop {d13}
+    pop {r4,r7,r8,pc}
+3:  push {r6,lr}
+    mov r3,sp
+    bl skills_equipment_lookup
+    pop {r6,pc}
     .global skills_wear
     .hidden skills_wear
     .hidden skills_adjust_loss

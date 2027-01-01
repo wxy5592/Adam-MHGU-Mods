@@ -378,6 +378,13 @@ unsafe fn owner(actor: u32) -> Option<Owner> {
 
 static POLISH: Shared<Option<(Owner, f32)>> = Shared::new(None);
 
+pub(super) unsafe fn polished(actor: u32) -> bool {
+    if super::direct::rank(MENU.effect_id) == Some(SKILL.effect_id) && unsafe { owner(actor) }.is_some() {
+        return true;
+    }
+    POLISH.with(|p| *p).is_some_and(|(who, _)| who.actor == actor && unsafe { owner(actor) } == Some(who))
+}
+
 fn clear() {
     POLISH.with(|p| *p = None);
 }
@@ -425,9 +432,7 @@ unsafe fn polish(event: Event<'_>) {
                 });
             }
             Event::SharpnessLoss { actor, loss, .. } => {
-                if let Some((who, _)) = POLISH.with(|p| *p)
-                    && who.actor == actor
-                    && owner(actor) == Some(who)
+                if polished(actor)
                 {
                     loss.set(0);
                 }

@@ -5,6 +5,22 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent / "adam-sdk-runtime/tests"))
 import adam
 NAMES=("dual-wield","tonfa-inversion","weapon-day","weapon-sigils")
+LEGACY = {0x1781E4}
+HXE1 = {0x170968, 0x9D6F8, 0x177290, 0x177334, 0x170A98, 0x16DC78}
+
+
+def physical_sites(g):
+    """Use the live type table; a client loaded before the SDK waits for SCN1."""
+    from verify_style import api_for
+    try:
+        api_for(g, b"mhgu::SceneV1", b"SCN1")
+    except AssertionError:
+        return set()
+    try:
+        api_for(g, b"mhgu::HunterHitExtensionsV1", b"HXE1")
+    except AssertionError:
+        return LEGACY
+    return HXE1
 
 def load(g, names=NAMES, reverse=False):
     from verify_style import MANAGER

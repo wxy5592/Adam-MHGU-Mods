@@ -88,6 +88,7 @@ pub(super) const STATES: &[(u16, u16, Stance)] = &[
     (496, 177, Stance::Drawn),
     (496, 357, Stance::Sheathed),
     (496, 27, Stance::Sheathed),
+    (296, 27, Stance::Hot),
 ];
 
 pub(super) const MENU: super::MenuEntry = super::MenuEntry {

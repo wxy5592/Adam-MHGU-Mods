@@ -51,7 +51,7 @@ def verify(g):
     requests, units = [], []
 
     def load(_, kind, path, flags):
-        assert (kind, g.string(path), flags) == (0x1889FDC, r"effect\frontier_lion\particles", 1)
+        assert (kind, g.string(path), flags) == (0x1889FDC, r"effect\frontier_lion\particles", 2)
         requests.append(path)
         return pel
 
@@ -156,7 +156,7 @@ def load_orders(sdk, gunlance):
     from verify_weapon_styles import verify_effects
     from verify_style import MANAGER, SUBMIT_MODEL, boot, hunters, select_character
 
-    binaries = ((sdk, 0x9000000), (replay.PLUGIN, replay.BASE), (gunlance, 0x9300000))
+    binaries = ((sdk, 0x9000000), (replay.PLUGIN, replay.BASE), (gunlance, 0x9400000))
     owners = set()
     for order in permutations(binaries):
         g = boot(replay.ELF, None, order=())
@@ -185,7 +185,7 @@ def load_orders(sdk, gunlance):
         g.actor, g.eq, g.remote = hunters(g)
         verify(g)
         verify_effects(g, COMBAT_NX, "reflect")
-    assert owners == {replay.BASE, 0x9300000}, "check that the style and SDK versions match"
+    assert owners == {replay.BASE, 0x9400000}, "check that the style and SDK versions match"
     print("SDK, E518/E529 and gunlance: one shared renderer in all six load orders")
 
 

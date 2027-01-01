@@ -152,7 +152,7 @@ def _ammunition(g, set_level):
         raw, flags = g.half(hit + 56), g.get(hit + 72)
         write(hit + 180, "B", 0)
         g.put(g.gauge, 0)
-        assert g.run(0x176AD0, manager, hit, target, point, 0, 0, 0, 0) == 2
+        assert g.run(g.skill_contact, manager, hit, target, point, 0, 0, 0, 0) == 2
         assert seen.pop() == (raw, flags, boosted), (raw, flags, before, boosted)
         assert g.half(hit + 80) == before  # a second target must see the same base
         if points is not None:
@@ -170,7 +170,7 @@ def _ammunition(g, set_level):
         write(setup + 4, "III", family, index, actor)
         assert g.run(0x4A1B6C, projectile) == actor
 
-    resume = g.trampolines[0x176AD0]
+    resume = g.skill_resume
     assert resume not in g.traps
     g.stub(resume, accept)
     try:

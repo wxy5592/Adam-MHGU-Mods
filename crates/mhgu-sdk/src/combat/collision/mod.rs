@@ -82,6 +82,21 @@ impl<'a> Contact<'a> {
     pub fn duration(self) -> f32 {
         self.0.get(CONTACT_DURATION)
     }
+    /// Visit the attachment IDs of the currently selected HTS group.
+    /// Null rows are skipped and at most 64 rows are inspected. The
+    /// callback must not release or change the contact's retained shape.
+    pub fn selected_joints(self, mut visit: impl FnMut(u16)) {
+        unsafe {
+            let Some(resource) = Object::at(self.0.get(CONTACT_SHAPES)) else { return };
+            let Some(group) = shapes::live_group(resource, self.0.get(CONTACT_GROUP)) else { return };
+            let Some(rows) = Object::at(group.get(Field::at(8))) else { return };
+            for i in 0..group.get::<u32>(Field::at(4)).min(64) {
+                if let Some(row) = Object::at(rows.get(Field::at(4 * i as usize))) {
+                    visit(row.get(Field::at(0)));
+                }
+            }
+        }
+    }
     /// Borrow this contact's retained HTS table, regardless of the owner's class.
     pub fn shape_groups(self) -> Option<ShapeGroups<'a>> {
         let resource = unsafe { Object::at(self.0.get(CONTACT_SHAPES)) }?;

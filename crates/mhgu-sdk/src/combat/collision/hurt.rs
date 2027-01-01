@@ -111,6 +111,17 @@ impl Monster<'_> {
         self.status.get::<i32>(Field::at(884)).max(0) as u32
     }
 
+    /// Current GU defense multiplier for incoming damage.
+    pub fn defense_rate(&self) -> f32 {
+        let rate = self.status.get::<f32>(Field::at(904));
+        if rate.is_finite() && rate > 0. { rate } else { 1. }
+    }
+
+    /// Current world position, independent of the skeleton's availability.
+    pub fn position(&self) -> [f32; 3] {
+        self.actor.get(Field::at(64))
+    }
+
     /// Ask GU to place this monster's ordinary shiny in the current area.
     /// AC0EC uses the quest's rHagi row, monster quota, floor and native pickup pool.
     pub fn drop_material(&self, position: [f32; 3]) -> bool {
@@ -229,9 +240,11 @@ impl Monster<'_> {
             .set(field, self.status.get(field).saturating_add(amount));
     }
 
-    fn queue_damage(&self, part: u8, amount: u16, hit: bool) {
+    /// Queue once and return the positive amount accepted by GU (9D6F8), or zero.
+    /// Set `hit` to mark the contact for GU's native part reaction.
+    pub fn queue_damage(&self, part: u8, amount: u16, hit: bool) -> u32 {
         if amount == 0 || part >= 8 || !self.locally_owned() {
-            return;
+            return 0;
         }
         if hit {
             // 176AD0 marks the hit separately from its 9D6F8 damage submission.
@@ -245,7 +258,8 @@ impl Monster<'_> {
                 u32::from(part),
                 u32::from(amount.min(i16::MAX as u16)),
                 0,
-            );
+            )
+            .max(0) as u32
         }
     }
 
@@ -686,8 +700,9 @@ impl<'a> HurtScene<'a> {
         point.iter().all(|axis| axis.is_finite()).then_some(point)
     }
 
-    /// Refresh a persistent part mark. An unloaded or off-area spawn has no
-    /// drawable point yet. A dead or replaced spawn permanently loses its mark.
+    /// Refresh a persistent part mark. An unloaded, off-area or temporarily
+    /// hidden body has no drawable point. Death, replacement and actual part
+    /// loss permanently remove the mark. The caller still owns its lifetime.
     pub fn refresh_mark(&self, target: &mut Target) -> Result<Option<[f32; 3]>, LostTarget> {
         if let Some(point) = self.position(target) {
             return Ok(Some(point));
@@ -718,7 +733,9 @@ impl<'a> HurtScene<'a> {
             if live_status(monster, self.area()).is_none() {
                 return Ok(None);
             }
-            if part_disabled(monster, target.contact.part) {
+            if part_disabled(monster, target.contact.part)
+                && !temporary_body_gate(monster, target.contact.part)
+            {
                 return Err(LostTarget);
             }
             let Some(rows) = hurt_rows(monster) else {
@@ -1049,6 +1066,38 @@ pub(crate) fn terrain_between(
         )
     };
     (hit == 1).then(|| xyz(point))
+}
+
+// GU 50EF4 copies the BDD as-is and points 710B0 at its first 44-byte
+// volume (+16). An opted-in BDD declares one reversible, body-wide gate
+// in its reserved header word: "TG1", followed by a bit index. Never
+// infer reversibility from the number of currently disabled volumes.
+fn temporary_body_gate(monster: Object<'_>, part: u16) -> bool {
+    let Some(resource) = (unsafe { Object::at(monster.get(Field::at(30156))) }) else {
+        return false;
+    };
+    if resource.get::<usize>(Field::at(0)) != unsafe { entry(0x1732d3c) } {
+        return false;
+    }
+    let Some(header) = (unsafe { Object::at(resource.get(Field::at(100))) }) else {
+        return false;
+    };
+    let [b'T', b'G', b'1', bit @ 0..=15] = header.get::<[u8; 4]>(Field::at(12)) else {
+        return false;
+    };
+    let count = header.get::<u32>(Field::at(8));
+    let gate = 1u16 << bit;
+    if !(2..=255).contains(&count)
+        || resource.get::<u32>(Field::at(104)) != header.addr() + 16
+        || part & gate == 0
+        || !part_disabled(monster, gate)
+        || part_disabled(monster, part & !gate)
+    {
+        return false;
+    }
+    rows(monster)
+        .take_while(|(_, row)| row.get::<u16>(Field::at(12)) & gate != 0)
+        .count() == count as usize
 }
 
 fn part_disabled(monster: Object<'_>, part: u16) -> bool {

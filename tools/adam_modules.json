@@ -1,0 +1,469 @@
+{
+  "base": {
+    "archive": "dist/发布/Adam-龙识船换区修复版-内容基线/Adam-全功能单目录直装版.zip",
+    "sha256": "b8e2b278ee5d55260dfe3845c2ad6f808bb4bdbc8b7eacfe0cc2103c1a2f2615"
+  },
+  "modules": {
+    "mhgu-sdk": {
+      "folder": "0-mhgu-sdk",
+      "label": "标准 SDK（无 Z 位直装版）",
+      "status": "发布",
+      "source": "plugins/mhgu-sdk-runtime",
+      "requires": [],
+      "files": [
+        "plugins/mhgu-sdk.nro"
+      ]
+    },
+    "adam-sdk": {
+      "folder": "Adam-0-SDK",
+      "label": "Adam SDK",
+      "status": "发布",
+      "source": "plugins/adam-sdk-runtime",
+      "requires": [
+        "mhgu-sdk"
+      ],
+      "files": [
+        "plugins/adam-sdk.nro"
+      ]
+    },
+    "frontier-combat": {
+      "folder": "Adam-1-战斗组件",
+      "label": "战斗组件（含反射与刹那资源）",
+      "status": "发布",
+      "source": "plugins/forntier-skills",
+      "requires": [
+        "adam-sdk"
+      ],
+      "files": [
+        "plugins/frontier-combat.nro",
+        "effect/frontier_reflect/",
+        "sound/se/pl/frontier_setsuna/"
+      ]
+    },
+    "forntier-skills": {
+      "folder": "Adam-2-边境技能",
+      "label": "边境技能（注册器及技能资源）",
+      "status": "发布",
+      "source": "plugins/forntier-skills",
+      "requires": [
+        "frontier-combat"
+      ],
+      "files": [
+        "plugins/frontier-skills.nro",
+        "effect/frontier_adapt/",
+        "effect/frontier_ammo_save/",
+        "effect/frontier_gap/",
+        "effect/frontier_garou/",
+        "effect/frontier_hiden/",
+        "effect/frontier_katsu/",
+        "effect/frontier_kougeki/",
+        "effect/frontier_kouryu/",
+        "effect/frontier_lion/",
+        "effect/frontier_makunashi/",
+        "effect/frontier_moushin/",
+        "effect/frontier_shifuku/",
+        "effect/frontier_thunder/",
+        "effect/frontier_vampire/",
+        "player/mot/frontier_shuren/",
+        "sound/se/pl/frontier_gap/",
+        "sound/se/pl/frontier_katsu/",
+        "sound/se/pl/frontier_moushin/"
+      ]
+    },
+    "extra-items": {
+      "folder": "Adam-2-扩展道具",
+      "label": "扩展道具（含清单）",
+      "status": "发布",
+      "source": "plugins/extra-items",
+      "requires": [
+        "adam-sdk"
+      ],
+      "files": [
+        "plugins/extra-items.nro",
+        "table/item/extra-items/"
+      ]
+    },
+    "game-balance": {
+      "folder": "Adam-2-游戏平衡调整",
+      "label": "游戏平衡调整",
+      "status": "发布",
+      "source": "plugins/game-balance",
+      "requires": [
+        "adam-sdk"
+      ],
+      "files": [
+        "plugins/game-balance.nro"
+      ]
+    },
+    "paired-weapons": {
+      "folder": "Adam-1-武器公共组件",
+      "label": "武器公共组件",
+      "status": "发布",
+      "source": "plugins/paired-weapons",
+      "requires": [
+        "adam-sdk"
+      ],
+      "files": [
+        "plugins/paired-weapons.nro"
+      ]
+    },
+    "dual-wield": {
+      "folder": "Adam-2-双刀双持",
+      "label": "双刀双持",
+      "status": "发布",
+      "source": "plugins/dual-wield",
+      "requires": [
+        "paired-weapons"
+      ],
+      "files": [
+        "plugins/dual-wield.nro"
+      ]
+    },
+    "tonfa-inversion": {
+      "folder": "Adam-2-穿龙棍肉质反转",
+      "label": "穿龙棍肉质反转",
+      "status": "发布",
+      "source": "plugins/tonfa-inversion",
+      "requires": [
+        "paired-weapons",
+        "tonfa"
+      ],
+      "files": [
+        "plugins/tonfa-inversion.nro"
+      ]
+    },
+    "weapon-day": {
+      "folder": "Adam-2-武器日",
+      "label": "武器日",
+      "status": "发布",
+      "source": "plugins/weapon-day",
+      "requires": [
+        "paired-weapons"
+      ],
+      "files": [
+        "plugins/weapon-day.nro"
+      ]
+    },
+    "weapon-sigils": {
+      "folder": "Adam-2-武器纹章",
+      "label": "武器纹章（含特效和音效）",
+      "status": "发布",
+      "source": "plugins/weapon-sigils",
+      "requires": [
+        "paired-weapons"
+      ],
+      "files": [
+        "plugins/weapon-sigils.nro",
+        "effect/frontier_azure/",
+        "effect/frontier_cluster/",
+        "effect/frontier_cut_arc/",
+        "effect/frontier_drill/",
+        "effect/frontier_scatter/",
+        "effect/frontier_sigil/",
+        "effect/frontier_vac/",
+        "sound/se/pl/frontier_cluster/",
+        "sound/se/pl/frontier_cut_arc/",
+        "sound/se/pl/frontier_drill/"
+      ]
+    },
+    "frontier-resources": {
+      "folder": "Adam-1-武器基础资源",
+      "label": "边境武器共用资源（整份 ARC）",
+      "status": "发布",
+      "requires": [
+        "mhgu-sdk"
+      ],
+      "files": [
+        "arc/frontier/common.arc"
+      ]
+    },
+    "great-sword-extreme": {
+      "folder": "Adam-1-边境武器配套",
+      "label": "极之型大剑（含配套和整份 ARC）",
+      "status": "发布",
+      "source": "plugins/great-sword-extreme",
+      "requires": [
+        "frontier-resources"
+      ],
+      "files": [
+        "plugins/great_sword_extreme.nro",
+        "arc/frontier/gs.arc"
+      ]
+    },
+    "long-sword-extreme": {
+      "folder": "Adam-1-边境武器配套",
+      "label": "极之型太刀（含配套和整份 ARC）",
+      "status": "发布",
+      "source": "plugins/long-sword-extreme",
+      "requires": [
+        "frontier-resources"
+      ],
+      "files": [
+        "plugins/long_sword_extreme.nro",
+        "arc/frontier/ls.arc"
+      ]
+    },
+    "sword-shield-extreme": {
+      "folder": "Adam-1-边境武器配套",
+      "label": "极之型片手剑（含配套和整份 ARC）",
+      "status": "发布",
+      "source": "plugins/sword-shield-extreme",
+      "requires": [
+        "frontier-resources"
+      ],
+      "files": [
+        "plugins/sword_shield_extreme.nro",
+        "arc/frontier/sns.arc"
+      ]
+    },
+    "dual-blades-extreme": {
+      "folder": "Adam-1-边境武器配套",
+      "label": "极之型双刀（含配套和整份 ARC）",
+      "status": "发布",
+      "source": "plugins/dual-blades-extreme",
+      "requires": [
+        "frontier-resources"
+      ],
+      "files": [
+        "plugins/dual_blades_extreme.nro",
+        "arc/frontier/db.arc"
+      ]
+    },
+    "gunlance-extreme": {
+      "folder": "Adam-1-边境武器配套",
+      "label": "极之型铳枪（含配套和整份 ARC）",
+      "status": "发布",
+      "source": "plugins/gunlance-extreme",
+      "requires": [
+        "frontier-resources"
+      ],
+      "files": [
+        "plugins/gunlance_extreme.nro",
+        "arc/frontier/gl.arc"
+      ]
+    },
+    "switch-axe-extreme": {
+      "folder": "Adam-1-边境武器配套",
+      "label": "极之型斩斧（含配套和整份 ARC）",
+      "status": "发布",
+      "source": "plugins/switch-axe-extreme",
+      "requires": [
+        "frontier-resources"
+      ],
+      "files": [
+        "plugins/switch_axe_extreme.nro",
+        "arc/frontier/sa.arc"
+      ]
+    },
+    "hammer-extreme": {
+      "folder": "11-hammer-extreme",
+      "label": "极之型大锤（含动作、碰撞、特效和音效）",
+      "status": "发布",
+      "source": "plugins/hammer-extreme",
+      "requires": [
+        "mhgu-sdk"
+      ],
+      "files": [
+        "plugins/hammer_extreme.nro",
+        "effect/frontier_hm/",
+        "player/hit/frontier_hm/",
+        "player/mot/frontier_hm/",
+        "sound/se/pl/frontier_hm/"
+      ]
+    },
+    "light-bowgun-extreme": {
+      "folder": "10-light-bowgun-extreme",
+      "label": "极之型轻弩（含动作、碰撞、特效和音效）",
+      "status": "发布",
+      "source": "plugins/light-bowgun-extreme",
+      "requires": [
+        "mhgu-sdk"
+      ],
+      "files": [
+        "plugins/light_bowgun_extreme.nro",
+        "effect/frontier_lbg/",
+        "player/hit/frontier_lbg/",
+        "player/mot/frontier_lbg/",
+        "sound/se/pl/frontier_lbg/"
+      ]
+    },
+    "magnet-spike": {
+      "folder": "Adam-1-武器基础资源",
+      "label": "磁斩锤（含配套、图标、合并 ARC 和装备表）",
+      "status": "发布",
+      "source": "plugins/magnet-spike",
+      "requires": [
+        "frontier-resources"
+      ],
+      "files": [
+        "plugins/magnet_spike.nro",
+        "arc/frontier/magnet_spike.arc",
+        "table/equipment/weapon/w16/magnet_spike.json",
+        "GUI/frontier_magnet_spike/"
+      ]
+    },
+    "tonfa": {
+      "folder": "Adam-1-武器基础资源",
+      "label": "穿龙棍（含配套、图标、合并 ARC 和装备表）",
+      "status": "发布",
+      "source": "plugins/tonfa",
+      "requires": [
+        "frontier-resources"
+      ],
+      "files": [
+        "plugins/tonfa.nro",
+        "arc/frontier/tonfa.arc",
+        "table/equipment/weapon/w17/tonfa.json",
+        "GUI/frontier_tonfa/"
+      ]
+    },
+    "frontier-relics": {
+      "folder": "Adam-新增武器合集",
+      "label": "边境名剑及烤肉斩锤模型（含斩味和原编号兼容）",
+      "status": "发布",
+      "source": "plugins/frontier-relics",
+      "requires": [
+        "mhgu-sdk"
+      ],
+      "files": [
+        "arc/frontier/relics.arc",
+        "arc/adam/relics.arc",
+        "table/kireajiData.kad",
+        "table/equipment/weapon/w00/frontier_relics.json",
+        "table/equipment/weapon/w01/frontier_relics.json",
+        "table/equipment/weapon/w11/frontier_relics.json",
+        "table/equipment/weapon/adam_relic_00.json",
+        "table/equipment/weapon/adam_relic_01.json",
+        "table/equipment/weapon/adam_relic_11.json",
+        "table/equipment/patches/adam_relic_compat.json"
+      ]
+    },
+    "guan-axe": {
+      "folder": "Adam-新增武器合集",
+      "label": "帝征龙斩斧（模型及装备表）",
+      "status": "发布",
+      "source": "plugins/guan-axe",
+      "requires": [
+        "mhgu-sdk"
+      ],
+      "files": [
+        "arc/adam/guan_axe.arc",
+        "table/equipment/weapon/adam_guan_axe.json"
+      ]
+    },
+    "stygian-spike": {
+      "folder": "Adam-新增武器合集",
+      "label": "蚀日同击龙毒",
+      "status": "发布",
+      "source": "plugins/stygian-spike",
+      "requires": [
+        "magnet-spike"
+      ],
+      "files": [
+        "plugins/stygian_spike.nro"
+      ]
+    },
+    "extended-weapons": {
+      "folder": "Adam-新增武器合集",
+      "label": "磁斩锤与穿龙棍扩充（专属模型、旧等级及名称补丁）",
+      "status": "发布",
+      "source": "tools/package_adam_linked.py",
+      "requires": [
+        "magnet-spike",
+        "tonfa",
+        "frontier-relics",
+        "stygian-spike"
+      ],
+      "files": [
+        "arc/adam/ms_4176.arc",
+        "arc/adam/ms_4194.arc",
+        "arc/adam/ms_4197.arc",
+        "arc/adam/ms_4198.arc",
+        "arc/adam/ms_4199.arc",
+        "table/equipment/patches/adam_legacy_levels.json",
+        "table/equipment/patches/adam_weapon_names.json"
+      ]
+    },
+    "zin-weapons": {
+      "folder": "Adam-新增武器合集",
+      "label": "雷狼龙武器（含换装修正）",
+      "status": "发布",
+      "source": "plugins/zin-weapons",
+      "requires": [
+        "extended-weapons"
+      ],
+      "files": [
+        "plugins/zin_refresh.nro",
+        "arc/adam/zin_ms.arc",
+        "arc/adam/zin_tf.arc",
+        "arc/adam/zin_bolt.arc",
+        "table/equipment/weapon/w16/adam_zin_ms.json",
+        "table/equipment/weapon/w17/adam_zin_tf.json"
+      ]
+    },
+    "dual-attributes": {
+      "folder": "Adam-新增武器合集",
+      "label": "扩展武器同击双属性补丁",
+      "status": "发布",
+      "source": "tools/adam_dual_attributes.json",
+      "requires": [
+        "extended-weapons",
+        "zin-weapons"
+      ],
+      "files": [
+        "table/equipment/patches/adam_dual_attributes.json"
+      ]
+    },
+    "frontier-elements": {
+      "folder": "Adam-新增武器合集",
+      "label": "武器复合属性（含双狼等装备补丁）",
+      "status": "发布",
+      "source": "plugins/frontier-elements",
+      "requires": [
+        "extended-weapons",
+        "frontier-relics",
+        "guan-axe"
+      ],
+      "files": [
+        "plugins/frontier_elements.nro",
+        "table/equipment/patches/adam_compound.json"
+      ]
+    },
+    "alatreon-fold": {
+      "folder": "Adam-新增武器合集",
+      "label": "煌黑龙折叠与磁强开刃",
+      "status": "发布",
+      "source": "plugins/alatreon-fold",
+      "requires": [
+        "extended-weapons"
+      ],
+      "files": [
+        "plugins/alatreon_fold.nro"
+      ]
+    },
+    "eclipse-carry": {
+      "folder": "Adam-新增武器合集",
+      "label": "蚀日背负与磁强弱光",
+      "status": "发布",
+      "source": "plugins/eclipse-carry",
+      "requires": [
+        "extended-weapons"
+      ],
+      "files": [
+        "plugins/eclipse_carry.nro"
+      ]
+    },
+    "fatalis-gaze": {
+      "folder": "Adam-新增武器合集",
+      "label": "黑龙磁斩锤眼部效果",
+      "status": "发布",
+      "requires": [
+        "extended-weapons"
+      ],
+      "files": [
+        "plugins/fatalis_gaze.nro"
+      ],
+      "source": "plugins/fatalis-gaze"
+    }
+  }
+}

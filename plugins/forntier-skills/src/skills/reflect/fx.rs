@@ -1,6 +1,6 @@
 //! E518 launches 3010:32 at the guard point, independently of the attack sphere.
 use mhgu_sdk::weapon::style::{
-    hunter, sound,
+    hunter, movement, sound,
     particle::{self, Anchor, Bank},
 };
 
@@ -8,7 +8,7 @@ const ROUTES: &[u8; 24] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/target/skills-fx/reflect.bin"
 ));
-static BANK: Bank = Bank::new(cr"effect\frontier_reflect\particles", ROUTES);
+pub(in crate::skills) static BANK: Bank = Bank::new_async(cr"effect\frontier_reflect\particles", ROUTES);
 
 core::arch::global_asm!(".hidden reflect_emit");
 #[inline(never)]
@@ -21,9 +21,18 @@ pub(in crate::skills) unsafe extern "C" fn emit(actor: u32, origin: &[f32; 3], y
     }
 }
 
-static CHIME: sound::Bank = sound::Bank::new(cr"sound\se\pl\frontier_setsuna\guard");
+pub(in crate::skills) static CHIME: sound::Bank = sound::Bank::new_async(cr"sound\se\pl\frontier_setsuna\guard");
 
-pub(super) unsafe fn chime(actor: u32, origin: [f32; 3]) {
+// Vita 81F9F864, type 17. GU keeps its ordinary block sound.
+// The hunter is the positional owner even without a counter joint.
+pub(in crate::skills) unsafe fn timed_guard(actor: u32) {
+    let position = unsafe { movement::position(actor) };
+    if unsafe { hunter::in_displayed_area(actor) } && position.iter().all(|v| v.is_finite()) {
+        unsafe { CHIME.play_at(actor, 117, position) }
+    }
+}
+
+pub(super) unsafe fn counter_sound(actor: u32, origin: [f32; 3]) {
     if unsafe { hunter::in_displayed_area(actor) } && origin.iter().all(|v| v.is_finite()) {
         unsafe { CHIME.play_at(actor, 247, origin) }
     }

@@ -281,18 +281,19 @@ stone_speed_bridge:
     beq 3f
     item_resume 48
 3:  mov r0,r4
-    mov r1,#81
+    movw r1,#0x115
     item_resume 44
 
 .global stone_commit_bridge
 .hidden stone_commit_bridge
 stone_commit_bridge:
-    movw r0,#0x2520
-    mov r5,r4
-    ldrh r1,[r4,r0]
+    @ GU already set r5 = actor and r0 = 0x2520. Keep both for the writeback load.
+    ldrh r1,[r5,r0]
     movw ip,#{stone}
     cmp r1,ip
     beq 3f
+    mvn r2,#0
+    mov r3,#0
     item_resume 52
 3:  mov r0,r4
     bl stone_consume
@@ -330,8 +331,10 @@ pub(super) fn install() {
         (0x2f9240, 0xe1a06002e3a01000, extra_check_bridge),
     ];
     let stone_sites: [(u32, u64, unsafe extern "C" fn()); 2] = [
-        (0x2d67a8, 0xe1a05004e3020520, stone_commit_bridge),
-        (0x2d6700, 0xe3a01051e1a00004, stone_speed_bridge),
+        // Leave the two Wystone branches alone. Skill 81 and speed mods at
+        // 2D6708 can already take the same fast path without this second check.
+        (0x2d67b0, 0xe3a03000e3e02000, stone_commit_bridge),
+        (0x2d6714, 0xe3001115e1a00004, stone_speed_bridge),
     ];
     if sites
         .iter()
@@ -343,7 +346,7 @@ pub(super) fn install() {
     unsafe {
         item_cont = [
             0x72f108, 0x2f8164, 0x2f9020, 0x2d38a8, 0x2d38c8, 0x2d4010, 0x2f9248, 0x2f925c,
-            0x2fafec, 0x2fb768, 0x2fb0d0, 0x2d6708, 0x2d674c, 0x2d67b0, 0x2d6860, 0x2d68b8,
+            0x2fafec, 0x2fb768, 0x2fb0d0, 0x2d671c, 0x2d674c, 0x2d67b8, 0x2d6860, 0x2d68b8,
             0x2fbbf4,
         ]
         .map(|x| base() + x);

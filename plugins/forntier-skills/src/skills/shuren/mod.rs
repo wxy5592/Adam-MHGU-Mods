@@ -6,7 +6,7 @@ use super::{
 };
 use mhgu_sdk::weapon::style::{hunter, remote::Roster};
 
-mod kick;
+pub(super) mod kick;
 mod peer;
 
 pub(super) const SKILL: Skill = Skill {

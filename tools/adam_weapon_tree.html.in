@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Adam · @@title@@</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f2f3ed;--leaf:#075d52;--ink:#173c38;--muted:#526967;--line:#d9e1db;--pale:#e8f3eb;--gold:#a86a18}
+body{margin:0;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
+h1,h2,h3,p,ul{margin:0}a{color:var(--leaf);text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:3px}
+button,input,select{font:inherit;color:inherit}button,select,summary{cursor:pointer}button{border:0;background:none;padding:0}
+:focus-visible{outline:3px solid #ce892b;outline-offset:2px}button:hover{color:var(--leaf)}[hidden]{display:none!important}
+.wrap{width:min(1240px,95%);margin:auto}header{background:#0d3937;color:#fffdf4;border-bottom:3px solid #d9ad62}
+.mast{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;padding:21px 12px 22px;gap:14px}
+.mast svg{position:absolute;top:0;bottom:0;left:37%;height:100%;opacity:.34;pointer-events:none}
+.mast>div{position:relative}.kicker{font-size:12px;letter-spacing:2px;color:#f5ce88;font-weight:650}
+h1{font-size:clamp(24px,3vw,33px);letter-spacing:.04em;margin-top:3px;line-height:1.35}
+.stats{display:flex;gap:26px;padding-right:5px}.stats span{display:grid;gap:1px;font-size:13px;color:#d8ebe5}
+.stats b{font:600 28px/1.1 Georgia,serif;color:#fff;text-align:left}
+main{display:grid;grid-template-columns:304px minmax(0,1fr);gap:22px;padding:24px 0 30px;align-items:start}
+aside,.paper,.empty{background:#fffefa;border:1px solid var(--line);border-radius:12px;box-shadow:0 3px 12px #26433606}
+aside{overflow:hidden;position:sticky;top:12px;max-height:calc(100vh - 24px);display:flex;flex-direction:column}
+.filters{padding:16px 15px 11px;border-bottom:1px solid var(--line);display:grid;gap:10px}
+.line,.tiny{display:flex;justify-content:space-between;align-items:center;gap:8px}.tiny{font-size:13px;color:var(--muted)}
+#reset{color:var(--leaf);font-weight:600}#reset:hover{text-decoration:underline}
+.search{display:flex;gap:9px;border:1px solid #baccc4;align-items:center;border-radius:7px;padding:0 11px;background:white}
+.search svg{flex-shrink:0}.search:focus-within{box-shadow:0 0 0 2px #78af9d}
+input{min-width:0;width:100%;border:0;padding:8px 0;background:none}#q:focus{outline:none}input::placeholder{color:#617673}
+select{min-width:0;border:1px solid #ccd9d1;border-radius:6px;padding:6px 5px;background:#f8faf6;width:100%;font-size:14px}
+#list{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#bbcbc2 transparent}
+.item{display:flex;align-items:center;gap:10px;border-bottom:1px solid #e7ebe5;padding:11px 13px;border-left:4px solid transparent;color:inherit}
+.item:hover{background:#f3f7ef;text-decoration:none}.item[aria-current]{border-left-color:#057264;background:#deefe7}
+.item span{min-width:0}.item strong{display:block;font-size:14px;line-height:1.45;font-weight:620}
+.item small{display:block;margin-top:2px;color:var(--muted);font-size:12px}.item i{margin-left:auto;font-style:normal;font-size:12px;color:#685016;white-space:nowrap}
+.item:focus-visible{outline-offset:-3px}
+#choose{display:none}section{min-width:0}.paper{margin-bottom:16px;overflow:hidden}.body{padding:22px 25px}
+.title{display:flex;align-items:flex-start;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.eyebrow{font-size:13px;font-weight:620;color:var(--leaf);letter-spacing:.035em}
+h2{font-size:clamp(23px,2.1vw,30px);letter-spacing:.02em;margin:4px 0 0;line-height:1.35}
+.tags{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.tag{background:var(--pale);color:#135b49;border-radius:5px;padding:3px 9px;font-size:13px;font-weight:600}
+.tag.gold{color:#855014;background:#f9eed5}.tag.stone{color:#485f74;background:#e9eff4}
+h3{font-size:17px;letter-spacing:.02em;display:flex;gap:9px;align-items:center}h3:before{content:"";width:4px;height:16px;border-radius:2px;background:#b98735}
+.sub{font-size:13px;color:var(--muted);margin-top:7px}
+.note{margin-top:14px;background:#f0f5ee;color:#2d5049;border-radius:6px;padding:10px 13px;font-size:14px}
+.note p+p{margin-top:4px}.note b{color:var(--leaf)}.guide{padding:0 25px 19px}
+table{width:100%;text-align:left;border-collapse:collapse;font-size:14px;margin-top:12px}
+th{background:#e7efeb;color:#365952;font-weight:600;font-size:13px;white-space:nowrap}
+th,td{padding:10px 8px;border-bottom:1px solid #e2e9e3}tr:last-child td{border-bottom:none}
+td:first-child{font-weight:650;white-space:nowrap}tr:last-child td{background:#faf6eb}td small{font-weight:500;font-size:12px}
+.parts{display:flex;gap:3px 10px;align-items:center;flex-wrap:wrap}.elem,.val{font-weight:600;white-space:nowrap}
+.fire{color:#b13121}.water{color:#19589b}.ice{color:#146984}.bolt{color:#8a5800}.dragon{color:#713b84}.status{color:#754056}
+.dim td,.dim .elem{color:#697371;background:#f3f4f0}.dim td:first-child{font-weight:450}
+.old{border-top:1px dashed #d6c199;margin-top:12px;padding-top:11px;color:#774e14;font-size:14px}
+.routes{padding:18px 25px 21px}.branches{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin:12px 0}
+.branch{min-width:0}.branch h4{font-size:13px;color:var(--muted);margin:0 0 6px}
+.hop,.start{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:9px 12px;background:#f7f9f5;border-radius:7px;border:1px solid #dde6de;margin-bottom:6px}
+.hop span{font-size:14px;font-weight:600}.hop:hover,.path a:hover{background:#e2f1e7;text-decoration:none;border-color:#75a696}
+.hop small{font-size:12px;color:#4a6460;white-space:nowrap}.start{color:var(--muted);font-size:14px}
+details{border-top:1px solid var(--line);padding-top:12px}summary{color:var(--leaf);font-weight:600;font-size:14px}
+.path{display:flex;align-items:center;flex-wrap:wrap;gap:5px 7px;padding:9px 0 2px;font-size:13px}
+.path a,.path b{background:#f3f6f1;border:1px solid var(--line);border-radius:6px;padding:5px 9px}
+.path b{background:#e1eee7}.path i{color:#86744e;font-style:normal}
+.navline{margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}
+.navline button{display:inline-flex;gap:5px;align-items:center;color:#176858;padding:4px 0;font-weight:600}
+.navline button:disabled{color:#889996;cursor:default}.navline span{color:var(--muted)}
+.empty{padding:55px 20px;text-align:center}.empty button{color:var(--leaf);text-decoration:underline;margin-top:12px}
+footer{font-size:12px;color:var(--muted);margin:0 3px;overflow-wrap:anywhere}footer summary{font-size:13px;color:#4d6865}
+footer p{margin:6px 0}#multi{font-size:13px;accent-color:#065946;width:auto}label[for=multi]{display:flex;gap:5px;align-items:center;cursor:pointer}
+article{scroll-margin-top:12px}
+@media(max-width:1020px){main{grid-template-columns:245px minmax(0,1fr);gap:14px}.body,.routes{padding:16px}.guide{padding:0 16px 14px}.branches{gap:10px}.hop{flex-wrap:wrap;gap:2px 9px}.stats{gap:16px}.item{padding:10px}}
+@media(max-width:780px){.mast{padding:15px 3px}.mast svg{left:auto;right:-20px}.stats{gap:12px}.stats b{font-size:22px}.stats span{font-size:12px}main{display:block;padding:13px 0}.filters{padding:12px;border:0;gap:8px}aside{position:static;margin-bottom:10px;max-height:none}#list{display:none}#choose{display:block}select,input{font-size:16px}.navline{margin:5px}.navline button{min-height:36px}.item{padding:8px}.title{align-items:center}.parts{gap:3px 7px}th,td{padding:8px 5px}.tag{font-size:12px}.sub{line-height:1.55}.paper{margin-bottom:12px}}
+@media(max-width:590px){.mast{display:block}.stats{margin-top:10px;gap:16px}.stats span{display:flex;align-items:baseline;gap:4px}.stats b{font-size:19px}.body,.routes{padding:14px}.guide{padding:0 14px 12px}.title{gap:10px}.note{font-size:13px;padding:9px 10px}.branches{grid-template-columns:1fr;gap:6px}h3{font-size:16px}table,tbody{display:block}thead{display:none}tr{display:flex;flex-wrap:wrap;gap:5px 12px;align-items:center;border-top:1px solid var(--line);padding:10px 5px}tr:last-child{background:#faf6eb}tr.dim{background:#f3f4f0}td{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px;border:0;padding:0;font-size:13px}td:before{content:attr(data-label);font-size:12px;color:var(--muted)}td:first-child{margin-right:auto;font-size:14px;min-width:0}td:first-child:before{display:none}.wide{order:2;width:100%;display:grid;grid-template-columns:76px 1fr}.parts{gap:1px 8px}.navline{font-size:13px}.old{font-size:13px}}
+@media print{aside,.navline,footer,.mast svg{display:none}main{display:block}.paper{break-inside:avoid;box-shadow:none;margin-bottom:4px}header,.kicker,.stats b,.stats span{background:white;color:#123b37}details:not([open]){display:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap mast">
+<svg viewBox="0 0 390 128" aria-hidden="true" fill="none" stroke="#cfbb83" stroke-width="1.4">
+<path d="M-9 64h75l38-38h110l26 26h115M66 64l38 38h86l38-38h147M112 64l28-28h60l30-30h70M150 64l25 25h99l27 27h60M-15 75h63l53 53M19 52h33L103 1"/>
+<g fill="#f8dba0"><path d="M66 58l6 6-6 6-6-6zM104 20l6 6-6 6-6-6zM190 96l6 6-6 6-6-6zM228 58l6 6-6 6-6-6zM274 83l6 6-6 6-6-6z"/></g></svg>
+<div><div class="kicker">ADAM　/　MHGU 1.4　·　联调版</div><h1>@@title@@</h1></div>
+<div class="stats"><span><b>@@count@@</b>款武器</span><span><b>@@levels@@</b>档数据</span><span><b>@@edges@@</b>条派生</span><span><b>@@featured@@</b>@@feature@@</span></div>
+</div></header>
+<main class="wrap">
+<aside aria-label="武器索引">
+<div class="filters">
+<div class="line"><h3>武器索引</h3><button id="reset">清除筛选</button></div>
+<label class="search"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="#4c706a" stroke-width="2" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg>
+<input type="search" id="q" placeholder="新旧名称、编号、属性" aria-label="搜索武器" autocomplete="off"></label>
+<div class="line">
+<select aria-label="武器类型" id="kind"><option value="">全部武器</option>@@options@@</select>
+<select aria-label="属性与派生" id="mode"><option value="">全部特性</option></select>
+</div>
+<div class="tiny"><span id="count" role="status"></span><label for="multi"><input id="multi" type="checkbox">连续浏览</label></div>
+<select id="choose" aria-label="跳转到武器"></select>
+</div>
+<nav id="list" aria-label="匹配的武器"></nav>
+</aside>
+<section aria-label="武器详情">
+<div class="navline"><button id="prev">← 上一款</button><span id="position"></span><button id="next">下一款 →</button></div>
+<div class="empty" id="empty" hidden><h3>没有匹配的武器</h3><p class="sub">可换用编号、简称或元素名搜索。</p><button id="clear">重置全部条件</button></div>
+<div id="cards"></div>
+<footer>
+<details><summary>读表说明　·　数据版本 @@short@@</summary>
+<p>表内列出未加成的基础值。生效分量已包含要保留的原元素，请勿与 GU 面板重复相加。毒、麻痹、睡眠和爆破仍按原规则判定。实战伤害还受招式、技能和肉质影响。</p>
+<p>正常派生会消耗前置武器。多条分支需分别准备。灰色低档仅供对照，旧等级映射只适用于标记的 20 款二名武器。</p>
+<p>按 GU 1.4 联调版武器表与五份补丁生成。可用改名前的名称搜索。完整效果需同批增强标准 SDK、Adam 合集与武器包。网页可离线使用，不读取本机存档或已装模组。</p>
+<p>Adam-新增武器合集.zip　SHA-256　<code>@@digest@@</code></p>
+</details>
+</footer>
+</section>
+</main>
+<noscript>请在允许 JavaScript 的浏览器中打开此离线网页。</noscript>
+<script id="weapons" type="application/json">@@data@@</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('weapons').textContent), names=@@types@@;
+const uid=w=>'w'+w.weapon+'-'+w.id;
+const index=new Map(data.map(w=>[uid(w),w]));
+const get=(w,id)=>index.get('w'+w.weapon+'-'+id);
+const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const compound=w=>w.levels[0].compound;
+const types={'火':'fire','龙':'dragon','水':'water','冰':'ice','雷':'bolt'};
+const statuses=['毒','麻痹','睡眠','爆破'];
+const fields={compound:'复合属性',dual:'同击双属性',legacy:'二名旧等级',forge:'可生产',shop:'可购买'};
+const aliases={0:'王剑',1:'神剑 单手剑',8:'帝征斧 帝征龙 强击瓶',11:'邪剑 双剑',16:'磁斩锤',17:'穿龙棍'};
+const filterBy=(w,f)=>!f || (f==='compound'?!!compound(w):f==='legacy'?!!w.legacy.length:f.startsWith('attr-')?compound(w)===f.slice(5):!!w[f]);
+const textIndex=new Map();
+const effects=w=>[compound(w),w.dual?'同击双属性':'',w.legacy.length?'二名旧等级':'',w.weapon===8?'强击瓶':'',w.weapon===11?'原生分手':''].filter(Boolean);
+const normal=s=>s.normalize('NFKC').toLowerCase().replace(/[・·【】]/g,'');
+for(const w of data) {
+ const r=w.levels[0],alias=w.weapon===16?({4194:'双狼',4198:'蚀日'}[w.id]||''):'';
+ textIndex.set(w,normal([w.id,uid(w),'w'+String(w.weapon).padStart(2,'0')+'/'+w.id,w.name,w.previous,names[w.weapon],
+  aliases[w.weapon],alias,...effects(w),...Object.keys(r.panel),...Object.keys(r.parts),w.forge?'工房生产':'',w.shop?'商店购买':''].join(' ')));
+}
+const single=Boolean('@@kind@@');
+if(single){
+ $('kind').hidden=true;
+ // The older single-type pages used #w4472 instead of #w17-4472.
+ for(const w of data)index.set('w'+w.id,w);
+}
+const options=[...Object.entries(fields),...Array.from(new Set(data.map(compound).filter(Boolean)),s=>['attr-'+s,'复合 · '+s])];
+for(const [key,title] of options)if(data.some(w=>filterBy(w,key)))$('mode').add(new Option(title,key));
+function attr(parts,onlyStatus=false){
+ const list=Object.entries(parts).filter(([k])=>!onlyStatus||statuses.includes(k));
+ return list.map(([k,v])=>'<span class="elem '+(types[k]||'status')+'">'+esc(k)+' '+v+'</span>').join('');
+}
+function detail(w) {
+ const tags=effects(w).map(t=>'<span class="tag '+(t===compound(w)?'gold':t==='二名旧等级'?'stone':'')+'">'+esc(t)+'</span>').join('');
+ const msgs=[];
+ if(w.id===4472)msgs.push('<b>原雷只计一次。</b> 以原龙值的 50% 计算火、150% 计算龙，另保留同级原雷。');
+ else if(w.id===4194)msgs.push('<b>双狼每击同时结算雷和龙。</b> 原雷作基数，雷、龙各取 80% 并向下取整。旧版逐击交替与翻倍已取消。');
+ else if(w.weapon===1)msgs.push('整套更新后，Adam 版装备详情第 1 页同时显示麻痹和光的基础值。光按下表拆成火和雷，未触发麻痹时也生效。旧上游版本仍可强化，保留原属性。');
+ else if(w.id===4445)msgs.push('原雷作为雷极基数，雷、龙各取 80%。从'+esc(get(w,4444).name)+' Lv.2 直接派生至本武器 Lv.3。');
+ else if(w.id===4469)msgs.push('原龙作为暗的基数，冰、龙各取 80%。毒的积蓄独立判定，毒未触发时冰、龙仍生效。');
+ else if(w.weapon===11)msgs.push('原生双刀按手结算。龙刃转为暗，毒刃保留原毒。双持时按实际命中手别取值。');
+ else if(w.weapon===8)msgs.push('保留强击瓶，斧与剑两种形态均有爆破 20。炎以 20 为独立基数，爆破未触发时火、龙照常生效。');
+ else if(w.id===4198)msgs.push('<b>蚀日每次有效属性命中同时附加龙和毒积蓄。</b> 标准倍率下各取当级面板值一次。毒表示积蓄量，达到阈值才会中毒。');
+ else if(compound(w)&&Object.keys(w.levels[0].panel).some(k=>statuses.includes(k)))msgs.push('保留原异常及其触发判定。未触发异常时，复合元素仍正常生效。');
+ else if(w.dual)msgs.push('两种属性可在同一击生效，各自按原规则结算。');
+ else if(w.weapon===0&&!compound(w))msgs.push('本段仅有睡眠。派生到誓约胜利之剑（207）后启用光。');
+ const hasParts=!!compound(w), defense=w.levels.some(l=>l.defense);
+ const columns=['等级','攻击','GU 面板',...(hasParts?['复合基数','生效分量']:[]),'会心','孔位',...(defense?['防御']:[])];
+ const rows=w.levels.map((l,i)=>{
+  const values=['Lv.'+(i+1)+(l.reachable?'':' <small>跳过</small>'),l.attack,attr(l.panel)||'无'];
+  if(hasParts){
+   const st=attr(l.panel,true);
+   const text=w.weapon===11?'<span class="val">龙刃</span>'+attr(l.parts)+'<span class="val">毒刃</span>'+st:attr(l.parts)+st;
+   values.push('<span class="val">'+esc(l.compound)+' '+l.base+'</span>',text);
+  }
+  values.push(l.affinity+'%',l.slots);
+  if(defense)values.push(l.defense);
+  return '<tr class="'+(l.reachable?'':'dim')+'">'+values.map((v,j)=>{
+   const wide=['GU 面板','复合基数','生效分量','奇数击 / 偶数击'].includes(columns[j]);
+   return '<td data-label="'+columns[j]+'"'+(wide?' class="wide"><div class="parts">'+v+'</div>':'>'+v)+'</td>';
+  }).join('')+'</tr>';
+ }).join('');
+ const old=w.legacy.length?'<p class="old">旧 Lv.11–14 → 当前 Lv.'+w.legacy[0][1]+'　·　旧 Lv.15 → 当前 Lv.'+w.legacy.at(-1)[1]+'　·　末次强化 '+w.final_price.toLocaleString('en-US')+' z<br>灰色档位由工房派生直接跳过，仅保留原表数值。</p>':'';
+ const note=msgs.length?'<div class="note"><p>'+msgs.join('</p><p>')+'</p></div>':'';
+ const table='<table aria-label="'+esc(w.name)+'逐级数据"><thead><tr>'+columns.map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table>';
+ return '<article id="'+uid(w)+'"><div class="paper"><div class="body"><div class="title"><div><div class="eyebrow">'+names[w.weapon]+'　/　'+w.id+'　·　稀有度 '+w.rarity+
+  '</div><h2>'+esc(w.name)+'</h2></div><div class="tags">'+tags+'</div></div>'+note+'</div><div class="guide"><h3>逐级属性</h3>'+
+  (hasParts?'<p class="sub">生效分量按未加成数值分别向下取整，无需再加 GU 面板值。</p>':'')+
+  table+old+'</div></div>'+branches(w)+'</article>';
+}
+function hop(w,edge,incoming) {
+ const [id,from,to]=edge, other=get(w,id);
+ const label=incoming?'Lv.'+from+' → 本件 Lv.'+to:'本件 Lv.'+from+' → Lv.'+to;
+ return '<a class="hop" href="#'+uid(other)+'"><span>'+esc(other.name)+'</span><small>'+label+'</small></a>';
+}
+// Traverse level states so a branch cannot start on a skipped or unreachable rank.
+function production(w){
+ const pending=data.filter(x=>x.forge&&x.weapon===w.weapon).map(x=>[[x,1]]);
+ const seen=new Set();
+ for(let i=0;i<pending.length;i++){
+  const path=pending[i], [x,n]=path.at(-1), key=uid(x)+'/'+n;
+  if(seen.has(key))continue;
+  seen.add(key);
+  if(x===w)return path;
+  if(x.levels[n-1].upgrade)pending.push([...path,[x,n+1]]);
+  for(const [id,start,end] of x.children)if(n===start)pending.push([...path,[get(x,id),end]]);
+ }
+ return [];
+}
+function branches(w) {
+ const src=[w.forge?'工房生产':'',w.shop?'商店购买':''].filter(Boolean);
+ const from=(src.length?'<div class="start">'+src.join('　·　')+'　Lv.1</div>':'')+w.parents.map(e=>hop(w,e,true)).join('');
+ const to=w.children.map(e=>hop(w,e,false)).join('')||'<div class="start">无后续派生</div>';
+ const route=[];
+ for(const [node,lv] of production(w)){
+  if(route.at(-1)?.node===node)route.at(-1).end=lv;
+  else route.push({node,start:lv,end:lv});
+ }
+ const links=route.map(({node,start,end})=>{
+  const name=esc(node.name)+' Lv.'+start+(start===end?'':'–'+end);
+  return node===w?'<b>'+name+'</b>':'<a href="#'+uid(node)+'">'+name+'</a>';
+ }).join('<i>→</i>');
+ const path=route.length>1?'<details open><summary>从工房生产出发的一条路线</summary><div class="path">'+links+'</div></details>':'';
+ return '<div class="paper routes"><h3>派生路线</h3><p class="sub">点击武器名切换。派生会消耗前置武器，保留多条分支需分别准备。</p>'+
+  '<div class="branches"><div class="branch"><h4>入手与前置</h4>'+from+'</div><div class="branch"><h4>后续派生</h4>'+to+'</div></div>'+path+'</div>';
+}
+const links=new Map();
+for(const w of data){
+ const a=document.createElement('a');
+ a.className='item';a.href='#'+uid(w);
+ a.innerHTML='<span><strong>'+esc(w.name)+'</strong><small>'+names[w.weapon]+'　'+w.id+'</small></span><i>'+
+  esc(compound(w)||(w.dual?'同击':w.legacy.length?'二名':''))+'</i>';
+ $('list').append(a);links.set(w,a);
+}
+let current=index.get(location.hash.slice(1))||index.get('@@default@@'), filtered=[];
+function render() {
+ const pos=filtered.indexOf(current);
+ $('count').textContent='匹配 '+filtered.length+' / '+data.length+' 款';
+ $('position').textContent=filtered.length?(pos+1)+' / '+filtered.length:'';
+ $('prev').disabled=pos<=0;$('next').disabled=pos<0||pos===filtered.length-1;
+ $('empty').hidden=!!filtered.length;$('choose').disabled=!filtered.length;
+ for(const [w,a] of links)if(w===current)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current');
+ $('choose').value=current?uid(current):'';
+ $('cards').innerHTML=(!current?[]:$('multi').checked?filtered:[current]).map(detail).join('');
+ if(current){
+  const a=links.get(current),list=$('list'),t=a.getBoundingClientRect(),b=list.getBoundingClientRect();
+  if(t.top<b.top||t.bottom>b.bottom){
+   const first=filtered[Math.max(0,pos-Math.floor(list.clientHeight/2/Math.max(1,t.height)))];
+   list.scrollTop+=links.get(first).getBoundingClientRect().top-b.top;
+  }
+ }
+}
+function filter(){
+ const terms=normal($('q').value.trim()).split(/\s+/);
+ filtered=data.filter(w=>{
+  const show=(!$('kind').value||w.weapon===Number($('kind').value))&&filterBy(w,$('mode').value)&&terms.every(t=>textIndex.get(w).includes(t));
+  links.get(w).hidden=!show;
+  return show;
+ });
+ $('choose').replaceChildren(...filtered.map(w=>new Option(names[w.weapon]+' · '+w.id+'　'+w.name,uid(w))));
+ if(!filtered.includes(current))current=filtered[0];
+ render();
+}
+function updateHash(){
+ try{history.replaceState(null,'',current?'#'+uid(current):location.href.split('#')[0])}catch{}
+}
+function showCurrent(){
+ if(!current)return;
+ const node=$(uid(current));
+ if($('multi').checked)node.scrollIntoView({block:'start'});
+ else if(node.getBoundingClientRect().top<0)document.querySelector('.navline').scrollIntoView({block:'start'});
+}
+function reset(){ $('q').value='';$('kind').value='';$('mode').value='' }
+function navigate(id){
+ const w=index.get(id);
+ if(!w)return;
+ current=w;
+ if(!filtered.includes(w)){reset();filter()}else render();
+ showCurrent();
+}
+function go(id){
+ if(!index.has(id))return;
+ if(location.hash==='#'+id)navigate(id);
+ else location.hash=id;
+}
+function reselect(){filter();updateHash();if(window.scrollY>130)window.scrollTo(0,0)}
+$('q').oninput=$('kind').onchange=$('mode').onchange=reselect;
+$('reset').onclick=$('clear').onclick=()=>{reset();reselect();$('q').focus()};
+$('choose').onchange=()=>go($('choose').value);
+$('prev').onclick=()=>go(uid(filtered[filtered.indexOf(current)-1]));
+$('next').onclick=()=>go(uid(filtered[filtered.indexOf(current)+1]));
+$('multi').onchange=()=>{render();showCurrent()};
+window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));
+document.addEventListener('click',e=>{
+ const a=e.target.closest('a[href^="#"]');
+ if(!a||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+ e.preventDefault();go(a.hash.slice(1));
+});
+filter();
+</script>
+</body>
+</html>

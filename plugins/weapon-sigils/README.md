@@ -1,11 +1,15 @@
 # Adam-2-武器纹章
 
-**[按武器查效果](../../docs/guide/sigils/README.md) · [通用纹章](../../docs/guide/sigils/通用纹章.md) · [刹那之守护](../../docs/guide/sigils/刹那之守护.md)**
+[安装与升级](../../docs/adam.md) · [发布清单](../../RELEASE-CONTENTS.md) · [武器与派生](../../WEAPONS.md) · [按武器查设置](../../RELEASE-CONTENTS.md#武器强化)
 
-开发、验证和发行
+在「Adam模组设置 → 武器风味强化」选择武器，再按 A 打开「通用纹章」或「专用纹章」。左右调整，A 保存，B 取消。设置按角色和武器分别保存。
 
-依赖 Forge、标准版 0-mhgu-sdk、Adam-0-SDK 和 Adam-1-武器公共组件。发行包自带特效和声音。通用纹章可用于 GU 原生武器。专属极之型效果需要 Adam-1-边境武器配套与原资源。刹那之守护另需 Adam-1-战斗组件。
+- **通用纹章**共 9 项，含拔刀移动术、报酬能手、音爆范围扩大、寻宝、解体屋、气绝值、气球的朋友、弩炮节约与诱饵。可用于 GU 原生武器。
+- **专用纹章**共 58 行，覆盖 13 种武器。轻弩的九个弹种各占一行。极之型特有效果需要对应的[控制器与资源](../README.md#极之型控制器)。
+- **[刹那之守护](../paired-weapons/README.md#刹那之守护)**在专属强化中单独设置，需 `Adam-1-战斗组件`。联动反射时另需边境技能。
 
-从主菜单进入「Adam模组设置 → 武器风味强化」。注册项与默认值见 [src/lib.rs](src/lib.rs)。[公共说明与回放](../paired-weapons/README.md)。
+## 依赖与构建
 
-在仓库根目录运行 `python -B -X utf8 plugins/paired-weapons/package.py` 统一生成版本一致且可单独安装的发行包。源代码编译可在本目录运行 `cargo forge build --release`。
+需要 Forge、随包标准 SDK、Adam SDK 和[武器公共组件](../paired-weapons/README.md#安装)。请保留纹章目录内的特效与音效，升级时与插件一起更新。
+
+注册与默认值见 [src/lib.rs](src/lib.rs)。在本目录运行 `cargo forge build --release` 可单独编译注册器。资源转换、配套组件和验证见[构建与回放](../paired-weapons/README.md#构建与回放)。

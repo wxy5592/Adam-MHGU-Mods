@@ -147,7 +147,7 @@ def verify(sdk):
     write(g, g.eq + 1236, "B", 7)
     native(g)
     extreme(g)
-    for site in (0x2A3054, 0x2A309C):
+    for site in (0x2A3054, 0x2A30A8):
         for failure in ("missing", "rejected"):
             h = start(sdk, **{failure: site})
             write(h, h.eq + 1236, "B", 7)

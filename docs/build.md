@@ -1,32 +1,40 @@
 # Adam 构建与检查
 
-[项目首页](../README.md) · [安装指南](adam.md) · [开发指引](development.md#adam-sdk-与合集验收)
+[项目首页](../README.md) · [安装指南](adam.md) · [发布单元](../tools/adam_modules.json)
 
 ## 本地输入和构建
 
-从仓库根目录运行命令。使用 Python 3.11 或更高版本，回放依赖 Unicorn 2，可用 `uv sync --frozen` 准备。构建需 Rust、各插件指定的 nightly 和 rust-src、cargo forge。先用 `cargo forge --help` 检查环境。
+准备 Rust nightly、rust-src、cargo-forge 和 Python 3.11 或更高版本。插件以 GU 1.4 的 ARM32 环境为目标，回放使用 Unicorn 2。游戏输入和生成物均留在本机。
 
 | 输入 | 用途 |
 | --- | --- |
-| `MHFZ_DAT` | 自备的边境 PC 客户端 dat 目录，按需提取原表、动作、声音、特效 |
-| `MHGU_ROMFS` | GU 1.4 RomFS 根目录，下一级为 nativeNX |
-| `mhgu/main.elf` 与 `mhfz/eboot.bin.elf` | GU 和边境回放所需本地输入 |
-| 标准版 `mhgu-sdk.nro` | 由上游 0-mhgu-sdk 提供，按各脚本要求传入路径。部分回放默认从 plugins/mhgu-sdk-runtime/dist 下读取 |
-
-仅检查玩家手册可直接运行 `python -B -X utf8 tools/adam_guide.py --check`，无需游戏数据。
+| `MHFZ_DAT` | 本地 MHF-Z PC 客户端的 dat 目录 |
+| `MHGU_ROMFS` | GU 1.4 RomFS 根目录，下一层为 nativeNX |
+| `mhgu/main.elf` 和 `mhfz/eboot.bin.elf` | 按回放及资源工具要求提供 |
+| 登记版分目录 ZIP | 核对武器表、获取同版插件和[准备煌黑龙折叠姿态](../plugins/alatreon-fold/README.md) |
 
 ## 单插件构建
 
-按[各插件说明](../plugins/README.md)准备依赖，运行对应 package.py。八种配套武器先分别构建，再由武器公共组件统一打包。首次生成或更新资源时检查各包的特效参数。
+本版保留三个批次的接口，依赖由各自的 Cargo 清单指定。
+
+- `crates/runtime/` 对应标准 SDK 换区修复版，不含 Z 位服务。
+- `crates/companions/` 对应合入 Adam 配套逻辑的大剑、太刀、片手剑、双刀、铳枪、斩斧 F、磁斩锤和穿龙棍。
+- `crates/` 下其余编译库供 Adam 玩法、轻弩、大锤和资源转换工具使用。
+
+进入目标插件目录运行 `cargo check --release --locked`。有 `include_bytes!` 的插件先按[各插件说明](../plugins/README.md)用本地数据准备 `target/assets` 等输入。资源转换器为 `tools/mhfz2mhgu`。编译 NRO 使用 `cargo forge build --release`，同一批次的控制器与转换资源配套使用。已有成品与这份源码的编译检查分开核验，未逐个复建并比对全部二进制。
 
 ## 整合包与归档
 
-按[构建顺序和联调](development.md#adam-sdk-与合集验收)准备全部组件，再用 `python -B -X utf8 tools/package_adam.py` 和 `python -B -X utf8 tools/package_adam.py --check` 生成及检查合集。tools/package_release.py 为共享归档函数的来源，不能代替 Adam 合集脚本。
+在仓库根目录查看已登记的 32 个发布单元，或对从发行页下载的原 ZIP 运行以下命令。派生表输出目录需为空，检查时指定刚生成的目录。
 
-## 安装和确认
+~~~sh
+python -B -X utf8 tools/adam_full_overlay.py --list
+python -B -X utf8 tools/adam_weapon_tree.py Adam-MHGU-Mods-2026.12.27.zip target/weapon-guide
+python -B -X utf8 tools/adam_weapon_tree.py Adam-MHGU-Mods-2026.12.27.zip target/weapon-guide --check
+~~~
 
-参见[顺序与依赖](adam.md)和[存档与卸载](guide/saves.md)。生成 ZIP 不会安装到游戏。
+[发布登记](../tools/adam_split_release.json)保存分目录版的 SHA-256。增量重打包还需要同一批次的内部单目录基线、逐文件清单及本地生成资源，源码仓库未附这些构建输入。旧 `package_adam.py` 面向历史布局，不能单独还原本版发布包。
 
-## 解码原表
+## 安装和验证
 
-参考[技能索引](mhfz-skills.md)、[道具索引](mhfz-items.md)和[转换器](../tools/mhfz2mhgu/README.md)。原始客户端、反编译输出、转换产物和日志不要加入版本库。
+参见[安装步骤](adam.md)、[已知限制](guide/issues.md)和[各项回放](validation.md)。线下回放不覆盖实机联机、画面、音效和个人存档。

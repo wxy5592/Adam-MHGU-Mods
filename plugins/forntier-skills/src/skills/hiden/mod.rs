@@ -8,6 +8,14 @@ use super::{
 use mhfz_sdk::flavor::hiden::{self as api, WEAPONS};
 use mhgu_sdk::{sync::Shared, weapon::style::hunter};
 
+// E313, E321 and E329 are three routes in the same particle list.
+#[cfg(skill_fx)]
+pub(super) static BANK: mhgu_sdk::weapon::style::particle::Bank =
+    mhgu_sdk::weapon::style::particle::Bank::new_async(
+        cr"effect\frontier_hiden\particles",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/target/skills-fx/hiden.bin")),
+    );
+
 // Each row contains T and the full skill E. The
 // preceding three ranks run in descending E order, not in ascending order.
 const IDS: [(u16, u16); WEAPONS.len()] = [

@@ -126,7 +126,7 @@ struct Run {
 }
 static RUN: Shared<Option<(Owner, Run)>> = Shared::new(None);
 
-unsafe fn gifts(a: u32) -> [u8; 2] {
+pub(super) unsafe fn gifts(a: u32) -> [u8; 2] {
     if RUN.with(|r| r.is_none()) {
         return [0; 2];
     }
@@ -345,7 +345,7 @@ unsafe fn red(event: Event<'_>) {
                 contact, stun_add, ..
             } if RED.enabled() => {
                 if let Some(a) = peer::source(contact)
-                    && gifts(a)[1] != 0
+                    && (gifts(a)[1] != 0 || purple(a, RED.effect_id))
                     && read::<u8>(contact, 58) != 66
                     && let Some(w) = equipment::local_kind(a).and_then(equipment::frontier_row)
                 {
@@ -374,7 +374,7 @@ unsafe fn blue(event: Event<'_>) {
                 route: 0 | 2 | 5,
                 cancel,
             } if BLUE.enabled()
-                && gifts(actor)[0] != 0
+                && (gifts(actor)[0] != 0 || purple(actor, BLUE.effect_id))
                 && read::<u16>(actor, 12826) != 0xffff
                 && sound::random_u32() & 7 == 0 =>
             {
@@ -385,4 +385,11 @@ unsafe fn blue(event: Event<'_>) {
             _ => {}
         }
     }
+}
+
+// Satisfy only the local combination check. Keep received souls, stats and
+// network propagation untouched, even when another root also grants red.
+#[inline]
+unsafe fn purple(actor: u32, effect: u16) -> bool {
+    super::direct::rank(MENU.effect_id) == Some(effect) && unsafe { owner(actor) }.is_some()
 }

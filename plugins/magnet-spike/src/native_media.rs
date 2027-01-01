@@ -1,8 +1,16 @@
 //! Feedback issued by the w13 controller in addition to the motion file.
 use crate::{fx, magnet, program::Mode, sound};
-use mhgu_sdk::weapon::style::{
-    action::MotionFrame,
+use mhgu_sdk::{
+    character::Character,
+    geometry::Bearing,
+    hunter::{
+        self,
+        party::{self, Member},
+    },
+    motion::MotionFrame,
     particle::{self, Anchor},
+    sync::Shared,
+    weapon::style::remote::{self, Roster},
 };
 mod rows;
 
@@ -54,8 +62,6 @@ pub(super) struct Playback {
 }
 
 impl Playback {
-    pub(super) const NEW: Self = Self { next: 0 };
-
     pub(super) unsafe fn enter_clip(
         &mut self,
         actor: u32,
@@ -122,8 +128,9 @@ impl Playback {
                     Kind::World(bank, selector) => {
                         let (mut point, yaw) = if bank == 4037 && matches!(selector, 64 | 79) {
                             // 81222B38/81222BCC add a yaw-rotated offset to node zero.
-                            let (world, yaw) = particle::world_offset(actor, offset);
-                            let origin = mhgu_sdk::weapon::style::movement::position(actor);
+                            let character = Character::from_raw(actor).expect("live hunter");
+                            let (world, yaw) = character.model_world_offset(offset);
+                            let origin = character.position();
                             let point = fx::model_root(actor).map_or(world, |root| {
                                 core::array::from_fn(|i| root[12 + i] + (world[i] - origin[i]))
                             });
@@ -133,7 +140,9 @@ impl Playback {
                         };
                         if (bank, selector) == (4037, 40) {
                             // 81223B2E traces from 200 above the actor's forward point.
-                            let Some((floor, _)) = particle::ground_heights(actor, point) else {
+                            let Some(floor) =
+                                Character::from_raw(actor).and_then(|c| c.floor_at(point))
+                            else {
                                 continue;
                             };
                             point[1] = floor;
@@ -144,7 +153,7 @@ impl Playback {
                     Kind::Counter => {
                         // 81167412 spawns 100 units forward. Family 121 projectile
                         // parameters 0..2 move all three ranks 40 units per original tick.
-                        let (point, yaw) = particle::world_offset(actor, [0., 0., 100.]);
+                        let (point, yaw) = hunter::world_offset(actor, [0., 0., 100.]);
                         let (sin, cos) = mhgu_sdk::geometry::Angle::from_units(yaw).sin_cos();
                         let row = match state {
                             57 => 5,
@@ -228,12 +237,13 @@ impl Playback {
 
 unsafe fn position(actor: u32, joint: i16, offset: [f32; 3]) -> ([f32; 3], [u16; 3]) {
     if joint >= 0
-        && let Some(p) = unsafe { particle::joint_matrix(actor, joint as u32) }
+        && let Some(mat) = unsafe {
+            Character::from_raw(actor).and_then(|c| c.direct_joint_transform(joint as u32))
+        }
     {
-        let mat = unsafe { &*(p as *const [f32; 16]) };
         return (
-            particle::transform_offset(mat, offset),
-            mhfz_sdk::effects::world_pose_angles(mat),
+            particle::transform_offset(&mat, offset),
+            mhfz_sdk::effects::world_pose_angles(&mat),
         );
     }
     let (point, yaw) = unsafe { fx::root_offset(actor, offset) };
@@ -241,7 +251,8 @@ unsafe fn position(actor: u32, joint: i16, offset: [f32; 3]) -> ([f32; 3], [u16;
 }
 
 pub(super) unsafe fn attached(actor: u32, bank: u16, selector: u16, joint: i16, offset: [f32; 3]) {
-    if let Some(parent) = unsafe { particle::parent(actor) } {
+    if let Some(parent) = unsafe { Character::from_raw(actor).and_then(Character::particle_parent) }
+    {
         unsafe {
             fx::native(
                 bank,
@@ -287,7 +298,7 @@ enum Request {
 }
 
 struct Pending {
-    actor: u32,
+    owner: Member,
     area: u8,
     age: f32,
     next: u8,
@@ -295,21 +306,16 @@ struct Pending {
 }
 
 use alloc::vec::Vec;
-use mhgu_sdk::{
-    geometry::Bearing,
-    sync::Shared,
-    weapon::style::{
-        hunter,
-        remote::{self, Roster},
-    },
-};
 static PENDING: Shared<Vec<Pending>> = Shared::new(Vec::new());
 
 unsafe fn queue(actor: u32, request: Request) {
+    let Some(owner) = party::member(actor) else {
+        return;
+    };
     let area = unsafe { hunter::area(actor) };
     PENDING.with(|pending| {
         pending.push(Pending {
-            actor,
+            owner,
             area,
             age: 0.,
             next: 0,
@@ -324,29 +330,26 @@ pub(super) unsafe fn charge_sparks(actor: u32) {
 
 pub(super) fn reset(owner: Option<u32>) {
     PENDING.with(|pending| match owner {
-        Some(owner) => pending.retain(|p| p.actor != owner),
+        Some(owner) => pending.retain(|p| p.owner.actor != owner),
         None => pending.clear(),
     });
 }
 
 // 8102CDDC requests 9, 17, and 18/19 use a 30 Hz scene clock.
 pub(super) unsafe fn advance(
-    local: Option<u32>,
     area: Option<u8>,
     roster: Option<&Roster>,
     frames: f32,
 ) {
     PENDING.with(|pending| {
         pending.retain_mut(|p| unsafe {
-            let local_owner = local == Some(p.actor);
+            let actor = p.owner.actor;
+            let local_owner = p.owner.role.controlled();
             if area != Some(p.area)
-                || !local_owner
-                    && !roster.is_some_and(|r| {
-                        r.peer_index(p.actor).is_some()
-                            && remote::is_position_event_peer(crate::STYLE.id, p.actor)
-                    })
-                || hunter::area(p.actor) != p.area
-                || !hunter::is_alive(p.actor)
+                || roster.and_then(|r| r.get(p.owner.index())) != Some(p.owner)
+                || !local_owner && !remote::is_position_event_peer(crate::STYLE.id, actor)
+                || hunter::area(actor) != p.area
+                || !hunter::is_alive(actor)
             {
                 return false;
             }
@@ -362,21 +365,21 @@ pub(super) unsafe fn advance(
                     joint,
                     offset,
                 } => {
-                    let Some(mark) = target.position_for(p.actor) else {
+                    let Some(mark) = target.position_for(actor) else {
                         return false;
                     };
-                    let (point, _) = position(p.actor, joint, offset);
+                    let (point, _) = position(actor, joint, offset);
                     effect.follow_world_pose(point, aimed_angles(point, mark))
                 }
                 Request::Launch(offset) => {
                     if age < 2. {
                         return true;
                     }
-                    attached(p.actor, 4037, 3, 8, offset);
+                    attached(actor, 4037, 3, 8, offset);
                     if local_owner {
-                        crate::battle::launch_sound(p.actor, offset);
-                    } else if let Some(index) = roster.and_then(|r| r.peer_index(p.actor)) {
-                        crate::peer::launch_sound(p.actor, index, offset);
+                        crate::battle::launch_sound(actor, offset);
+                    } else {
+                        crate::peer::launch_sound(actor, p.owner.index(), offset);
                     }
                     false
                 }
@@ -398,7 +401,7 @@ pub(super) unsafe fn advance(
                         ];
                         fx::native(4037, 94, Anchor::World(point, yaw));
                         crate::shock::detached(
-                            p.actor,
+                            actor,
                             10,
                             point,
                             [0.; 3],
@@ -415,7 +418,7 @@ pub(super) unsafe fn advance(
                         if age < 8. * stage {
                             return true;
                         }
-                        attached(p.actor, 4037, 21, 8, [0., 0., 40. * stage]);
+                        attached(actor, 4037, 21, 8, [0., 0., 40. * stage]);
                         p.next += 1;
                     }
                     false
@@ -432,7 +435,7 @@ pub(super) unsafe fn advance(
                         if age < time as f32 {
                             return true;
                         }
-                        let (point, yaw) = fx::root_offset(p.actor, offset);
+                        let (point, yaw) = fx::root_offset(actor, offset);
                         fx::native(4038, id, Anchor::World(point, yaw));
                         p.next += 1;
                     }

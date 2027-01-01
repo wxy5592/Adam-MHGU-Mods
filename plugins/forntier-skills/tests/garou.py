@@ -169,6 +169,7 @@ def contact(g, h, zone):
 
 
 def visual(g):
+    menu.set_lion(g, False)  # Isolate E252 after the shared E529 fixture.
     from reflect_fx import load_pel, scene_queue
     units = []
     pel = load_pel(g, "frontier_garou", 2)

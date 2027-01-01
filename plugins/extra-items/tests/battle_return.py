@@ -313,7 +313,7 @@ assert g.run(0x199048,g.box,ID)==2
 g.cpu.mem_write(g.box+26,bytes(9200))
 load(g,bytes(9200))
 assert g.run(0x199048,g.box,ID)==2
-print('PASS IV01 reload')
+print('PASS SDK JSON reload')
 
 # Verify retail Farcaster still pays on the original frame and forces camp.
 half(player+9504,77)

@@ -45,9 +45,18 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
     // The fourth charge cue is triggered by gameplay, not the motion table.
     // Contact and deflection are played by GU's own melee resolver.
     let mut cues = [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()];
-    if weapon == 11 {
+    if weapon == 2 {
+        // 811E3B66, repeated impact charge.
+        cues[0].insert(0);
+        cues[2].extend([12, 13, 14]);
+    } else if weapon == 5 {
+        // 811DB10E → 818DD2DC on the precise-shot event, including perfect shots.
+        cues[0].insert(1);
+    } else if weapon == 11 {
         cues[0].extend([15, 16]); // 816F96BA touch and 816B278E detonation.
         cues[0].extend(19..=27);
+        // 81F9F864, family 16:6. Model request 30 is a release, not a wave.
+        cues[1].insert(99);
     } else if weapon == 4 {
         cues[0].insert(22);
     } else if weapon == 12 {
@@ -79,6 +88,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
         7 => include_str!("ls_native.txt"),
         4 => include_str!("sns_native.txt"),
         9 => include_str!("gl_native.txt"),
+        5 => include_str!("lbg_native.txt"),
+        2 => include_str!("hm_native.txt"),
         11..=12 => "",
         13 => include_str!("ms_native.txt"),
         _ => anyhow::bail!("unsupported weapon sound timeline {weapon}"),
@@ -101,7 +112,7 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
         }
     }
     let mut emit = |clip: usize, frame: u16, bank: u8, options: &[(u8, u8)]| -> Result<()> {
-        if !matches!(weapon, 9 | 11 | 13) && bank == 2 && options.iter().all(|c| c.0 >= 32) {
+        if !matches!(weapon, 2 | 5 | 9 | 11 | 13) && bank == 2 && options.iter().all(|c| c.0 >= 32) {
             return Ok(());
         }
         ensure!(options.len() <= 4, "too many sound variants");
@@ -152,8 +163,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
             let r = word(&b, p + 4)? + 22 * j;
             let bank = match h(r + 2)? {
                 0 => 1,
-                1 if matches!(weapon, 9 | 11 | 13) => 3, // Hunter's current floor material.
-                5 if matches!(weapon, 9 | 11 | 13) => 4, // Armour attached to the source body slot.
+                1 if matches!(weapon, 2 | 5 | 9 | 11 | 13) => 3, // Hunter's current floor material.
+                5 if matches!(weapon, 2 | 5 | 9 | 11 | 13) => 4, // Armour attached to the source body slot.
                 3 | 4 => 2,
                 6 => 0,
                 _ => continue,

@@ -14,6 +14,8 @@ def main(a):
     effect = a.dat.parent / "effect.bin"
     checks = [
         ("verify_sigils", a.sdk, a.skills),
+        ("light_day_frontier", *sources),
+        ("light_day", a.sdk),
         ("day_icon", a.sdk, a.vita),
         ("day_icon", a.sdk, a.vita, "--live"),
         ("sigil_styles", a.vita),
@@ -22,6 +24,7 @@ def main(a):
         ("sigil_reward", a.vita),
         ("sigil_scope", *sources),
         ("sigil_just", *sources),
+        ("sigil_super_rapid", *sources),
         ("azure_source", *sources),
         ("azure_table", *sources),
         ("azure_pc", effect, "--vita", a.vita),

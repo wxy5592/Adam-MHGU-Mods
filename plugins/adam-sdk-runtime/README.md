@@ -1,8 +1,10 @@
 # Adam SDK v0.1.0
 
-适用于 MHGURecomp 的 GU 1.4。保留 Forge 和标准版 `0-mhgu-sdk`，将 `Adam-0-SDK.zip` 里的 `mods/Adam-0-SDK` 放入游戏的 `mods`。仅启用一份 `adam-sdk.nro`。另装至少一个提供设置页的 Adam 内容插件后，在村庄、集会所或任务的暂停主菜单末尾选择「Adam模组设置」。村庄在第 3 页，任务在第 2 页。按 A 打开，按 B 返回上一层。原有「选项」和 Purple-lib 的「Mod选项」沿用原入口。
+[安装与升级](../../docs/adam.md) · [发布清单](../../RELEASE-CONTENTS.md) · [武器与派生](../../WEAPONS.md)
 
-升级前将旧的 `adam-sdk`、`05-forntier-skills`、`06-extra-items`、`Adam-边境武器风味强化` 及旧配套目录备份到 mods 之外，避免同名插件和旧菜单同时运行。保留原有角色存档和模组配置。前置顺序建议为标准 SDK、`Adam-0-SDK`、`Adam-1-…` 公共组件、`Adam-2-…` 玩法。仅按需安装依赖。旧版未编号目录和新版不要同时启用。SDK 单独运行时没有菜单入口，也不会安装战斗 Hook。
+适用于 MHGURecomp · GU 1.4。使用 Forge、随包标准版 `0-mhgu-sdk` 和 `Adam-0-SDK`，只启用一份 `adam-sdk.nro`。升级前先备份存档、配置和加载顺序，将旧插件移到 `mods` 外。
+
+至少一个插件注册设置页后，村庄、集会所或任务的暂停菜单末页才会出现「Adam模组设置」。按 A 打开，B 返回。只装 SDK 或只配合[扩展道具](../extra-items/README.md)时不会出现此入口。道具箱、猎人装备箱与装备组合扩容由标准 SDK 提供。
 
 ## 服务及回放
 

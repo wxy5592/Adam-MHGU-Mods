@@ -270,6 +270,7 @@ pub fn transform_offset(m: &[f32; 16], offset: [f32; 3]) -> [f32; 3] {
 }
 
 pub struct Bank {
+    async_only: bool,
     routes: &'static [u8],
     resource: CachedResource,
 }
@@ -277,8 +278,26 @@ pub struct Bank {
 impl Bank {
     pub const fn new(path: &'static CStr, routes: &'static [u8]) -> Self {
         Self {
+            async_only: false,
             routes,
             resource: CachedResource::new(0x1889fdc, path),
+        }
+    }
+
+    /// Like new, but a missed preload (e.g. a first network event) can
+    /// only enqueue a background request. Never wait for media in combat.
+    pub const fn new_async(path: &'static CStr, routes: &'static [u8]) -> Self {
+        Self {
+            async_only: true,
+            ..Self::new(path, routes)
+        }
+    }
+
+    unsafe fn ready(&self) -> Option<u32> {
+        if self.async_only {
+            unsafe { self.resource.get_async() }
+        } else {
+            unsafe { self.resource.get() }
         }
     }
 
@@ -295,7 +314,7 @@ impl Bank {
     /// # Safety
     /// Call on the game thread after the native resource manager is initialized.
     pub unsafe fn resource(&self) -> u32 {
-        unsafe { self.resource.get() }.unwrap_or(0)
+        unsafe { self.ready() }.unwrap_or(0)
     }
 
     /// Spawn the selectors in this route using a world or joint anchor.

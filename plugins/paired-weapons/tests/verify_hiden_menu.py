@@ -161,7 +161,9 @@ def main():
     parser.add_argument("sdk", type=Path)
     parser.add_argument("--plugin", type=Path, default=PLUGIN)
     parser.add_argument("--skills", type=Path, default=skills.PLUGIN)
+    parser.add_argument("--adam-sdk", type=Path, default=adam.PLUGIN)
     args = parser.parse_args()
+    adam.PLUGIN = args.adam_sdk
     for reverse in (False, True):
         for flavor in (False, True):
             g = start(args, reverse, flavor, full=False)

@@ -56,6 +56,15 @@ pub(super) const HEROICS: Skill = Skill {
     )),
 };
 
+pub(super) const HEROICS_ONE: Skill = Skill {
+    effect_id: 179,
+    events: Some(Subscription::new(
+        &[Source::Stats, Source::Equipment, Source::CollisionStart],
+        heroics_one,
+    )),
+    ..HEROICS
+};
+
 unsafe fn read<T: Copy>(addr: u32, off: u32) -> T {
     unsafe { ((addr + off) as *const T).read() }
 }
@@ -87,18 +96,43 @@ unsafe fn owner(calc: u32) -> Option<u32> {
     }
 }
 
-unsafe fn low(a: u32) -> bool {
-    unsafe { (1..=40).contains(&read::<i16>(a, 5078)) }
+unsafe fn triggered(a: u32, attack: bool) -> bool {
+    let hp = unsafe { read::<i16>(a, 5078) };
+    hp > 0 && (hp <= 40 || super::direct::heroics(if attack { 180 } else { 179 }))
+}
+
+#[cfg(skill_fx)]
+pub(super) unsafe fn heroics_icon(actor: u32) -> bool {
+    unsafe {
+        (triggered(actor, true) && HEROICS.enabled() || triggered(actor, false) && HEROICS_ONE.enabled())
+            && local(actor)
+    }
+}
+
+type Previous = Shared<Option<(u32, u32)>>;
+
+unsafe fn heroics_one(event: Event<'_>) {
+    static LAST: Previous = Shared::new(None);
+    // A forced +1 at high HP must not activate a separately equipped +2.
+    let enabled = HEROICS_ONE.enabled()
+        && (!HEROICS.enabled()
+            || super::direct::heroics(179)
+                && unsafe { hunter::local().is_some_and(|a| !triggered(a, true)) });
+    unsafe { low_health(event, &LAST, enabled, false) }
 }
 
 unsafe fn heroics(event: Event<'_>) {
-    static LAST: Shared<Option<(u32, u32)>> = Shared::new(None);
+    static LAST: Previous = Shared::new(None);
+    unsafe { low_health(event, &LAST, HEROICS.enabled(), true) }
+}
+
+unsafe fn low_health(event: Event<'_>, last: &Previous, enabled: bool, attack: bool) {
     unsafe {
         match event {
             Event::CollisionStart { .. } => {
-                let actor = hunter::local().filter(|&a| HEROICS.enabled() && local(a));
-                let next = actor.filter(|&a| low(a)).map(|a| (a, read::<u32>(a, 5060)));
-                if LAST.with(|v| core::mem::replace(v, next)) != next
+                let actor = hunter::local().filter(|&a| enabled && local(a));
+                let next = actor.filter(|&a| triggered(a, attack)).map(|a| (a, read::<u32>(a, 5060)));
+                if last.with(|v| core::mem::replace(v, next)) != next
                     && let Some(a) = actor
                 {
                     equipment::refresh(a);
@@ -106,13 +140,20 @@ unsafe fn heroics(event: Event<'_>) {
             }
             Event::EquipmentSkill {
                 calc,
-                caller: 0xe2af0..=0xe2b2c | 0xe3270..=0xe32d4,
+                caller,
                 suppress,
                 ..
-            } if HEROICS.enabled() && owner(calc).is_some_and(|a| low(a)) => suppress.grant(),
+            } if enabled
+                && (matches!(caller, 0xe3270..=0xe32d4)
+                    || attack && matches!(caller, 0xe2af0..=0xe2b2c))
+                && owner(calc).is_some_and(|a| triggered(a, attack)) => suppress.grant(),
             Event::Stats { actor, modifiers }
-                if HEROICS.enabled() && local(actor) && low(actor) =>
+                if enabled && local(actor) && triggered(actor, attack) =>
             {
+                modifiers.add_defense(30);
+                if !attack {
+                    return;
+                }
                 let factor: f32 = if matches!(equipment::local_kind(actor), Some(4 | 6)) {
                     1.3
                 } else {
@@ -124,7 +165,6 @@ unsafe fn heroics(event: Event<'_>) {
                     core::mem::transmute(forge::mem::text_addr() + 0x4d3a08);
                 let food = read::<i16>(actor, 5078) <= 10 && context != 0 && meal(context, 18) == 1;
                 modifiers.scale_attack(factor, if food { 1.35 } else { 1. });
-                modifiers.add_defense(30);
             }
             _ => {}
         }
@@ -226,6 +266,7 @@ unsafe fn apply(event: Event<'_>) {
                 hit,
                 bonus,
                 precise,
+                ..
             } => {
                 if let Some((_, band)) = strike(hit) {
                     bonus.set(bonus.get().saturating_add(5));

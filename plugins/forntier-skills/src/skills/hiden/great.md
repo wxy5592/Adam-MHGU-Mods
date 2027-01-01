@@ -38,7 +38,7 @@ GU 适配限定本机成功防御怪物的攻击。读取猎人 +12823 及 +1282
 
 8174513E 发起 81F96734(18,21)，81F9662A 选类型 13 子类 21。81F96C06 的大剑偏移为 (10, −2, 190)，18 号挂点沿用极型大剑的 GU 关节 12。81F994F8、81F9A86C 和 82C86650–82C86808 控制磨刀完成时的同款闪光。转换器 hiden-effects 从 PC effect.bin 读取 64、65 号模型和图集 3，复用原磨刀的六层曲线，RGB 为 191、191、255。资源在边境技能包 effect/frontier_hiden。队友表现槽 10，F51D 关节消息使用 E313，接收端只播放。蓄力升段和刹那沿用已有表现。
 
-在独立仓库根执行以下命令。首建或换资源时使用带参数的打包命令。大剑操作回放按[控制器说明](../../../../great-sword-extreme/README.md)执行。
+在仓库根执行以下命令。首建或换资源时使用带参数的打包命令。大剑操作回放按控制器说明执行。
 
 ~~~powershell
 & $python -B -X utf8 plugins/forntier-skills/package.py --effect-bin "$env:MHFZ_DAT/effect.bin" --romfs $env:MHGU_ROMFS

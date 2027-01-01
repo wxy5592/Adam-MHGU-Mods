@@ -1,4 +1,9 @@
-"""Publish disjoint Adam weapon components and the eight-controller overlay."""
+"""Build the weapon host and four feature packages for local development.
+
+The release controllers are built separately. The old single-Hook bundle
+requires a historical checkout and is never included by default.
+"""
+import argparse
 from pathlib import Path
 import re
 import shutil
@@ -13,7 +18,22 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 sys.path.insert(0, str(ROOT.parents[1] / "tools"))
 from frontier_package import CONVERTER, EFFECT, SOUND, unpack_arc
-from package_release import read_overlay, write_arc
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--effects", action="store_true", help="reconvert all seven effect groups even if cached")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--assets-only", action="store_true", help="prepare and verify effects and sound only")
+mode.add_argument("--no-build", action="store_true", help="reuse all five existing component NROs")
+parser.add_argument("--legacy-hooks", action="store_true", help="historical only: include the old hooks/ plugin")
+parser.add_argument("--hook-update", action="store_true", help="historical only: also build the single-Hook patch")
+args = parser.parse_args()
+hooks = ROOT / "hooks"
+if args.hook_update:
+    args.legacy_hooks = True
+if args.legacy_hooks and (args.assets_only or not (hooks / "Cargo.toml").is_file()):
+    parser.error("The legacy hook bundle needs a historical checkout with paired-weapons/hooks. "
+                 "Omit --legacy-hooks and --hook-update to build the current components.")
 
 fx = ROOT / "target/sigil"
 azure = ROOT / "target/azure"
@@ -24,8 +44,13 @@ cluster = ROOT / "target/cluster"
 scatter = ROOT / "target/scatter"
 for command, output in (("sigil-effects", fx), ("azure-effects", azure), ("vacuum-effects", vacuum),
                         ("cut-arc-effects", cut_arc), ("cluster-effects", cluster), ("scatter-effects", scatter), ("drill-effects", drill)):
-    if "--effects" not in sys.argv and (output / "geometry.arc").is_file() and (output not in (drill,cluster,cut_arc) or (output / "sound.arc").is_file()):
+    required = ["geometry.arc", "routes.bin"]
+    if output in (drill, cluster, cut_arc):
+        required.append("sound.arc")
+    if not args.effects and all((output / name).is_file() for name in required):
         continue
+    if not os.getenv("MHFZ_DAT") or not os.getenv("MHGU_ROMFS"):
+        parser.error("Set MHFZ_DAT to the Frontier dat directory and MHGU_ROMFS to the GU ROMFS root.")
     subprocess.run([
         "cargo", "run", "--locked", "--release", "--", command,
         Path(os.environ["MHFZ_DAT"]).resolve() / ("" if output in (drill,cluster,cut_arc,vacuum) else "effect.bin"),
@@ -36,13 +61,6 @@ if (fx / "routes.bin").read_bytes() != bytes([0, 0, 2, 0]):
     raise ValueError("Unexpected 3013:12 route")
 assert (azure / "routes.bin").read_bytes() == bytes(v for i in range(14) for v in (5*i,0,5,0))
 
-if "--no-build" not in sys.argv:
-    subprocess.run(["cargo", "forge", "build", "--release"], cwd=ROOT, check=True)
-relative = "Adam-1-武器公共组件/romfs/nativeNX/plugins/paired-weapons.nro"
-target = ROOT / "dist" / relative
-target.parent.mkdir(parents=True, exist_ok=True)
-shutil.copyfile(ROOT / "paired_weapons.nro", target)
-core=target
 target=ROOT / "dist/Adam-2-武器纹章/romfs/nativeNX/plugins/weapon-sigils.nro"
 target.parent.mkdir(parents=True,exist_ok=True)
 assets = unpack_arc(fx / "geometry.arc", target.parents[1], "effect/frontier_sigil/", EFFECT)
@@ -102,6 +120,17 @@ assets.extend(arrows)
 bow = unpack_arc(cut_arc / "sound.arc", target.parents[1], "sound/se/pl/frontier_cut_arc/", SOUND)
 assert any(a.stem == "bow" for a in bow)
 assets.extend(bow)
+if args.assets_only:
+    print(f"Verified {len(assets)} weapon sigil assets. Generated routes are in {ROOT / 'target'}.")
+    sys.exit(0)
+
+if not args.no_build:
+    subprocess.run(["cargo", "forge", "build", "--release"], cwd=ROOT, check=True)
+relative = "Adam-1-武器公共组件/romfs/nativeNX/plugins/paired-weapons.nro"
+target = ROOT / "dist" / relative
+target.parent.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(ROOT / "paired_weapons.nro", target)
+core=target
 main = {"mods/" + relative: core}
 main.update({"mods/" + a.relative_to(ROOT / "dist").as_posix(): a for a in sorted(assets)})
 
@@ -117,7 +146,7 @@ features = {"dual-wield":"Adam-2-双刀双持", "tonfa-inversion":"Adam-2-穿龙
             "weapon-day":"Adam-2-武器日", "weapon-sigils":"Adam-2-武器纹章"}
 for slug, label in features.items():
     crate = ROOT.parent / slug
-    if "--no-build" not in sys.argv:
+    if not args.no_build:
         subprocess.run(["cargo", "forge", "build", "--release"], cwd=crate, check=True)
     entry = f"{label}/romfs/nativeNX/plugins/{slug}.nro"
     dest = ROOT / "dist" / entry
@@ -125,55 +154,66 @@ for slug, label in features.items():
     shutil.copyfile(crate / (slug.replace("-","_") + ".nro"), dest)
     main["mods/" + entry] = dest
 
-# Only this companion pack overrides the original weapon controllers.
-styles = (
-    "dual-blades-extreme", "switch-axe-extreme", "tonfa", "magnet-spike",
-    "long-sword-extreme", "great-sword-extreme", "gunlance-extreme", "sword-shield-extreme",
-)
-for style in styles:
-    crate = ROOT.parent / style
-    nro = style.replace("-", "_") + ".nro"
-    built = crate / "dist" / style / "romfs/nativeNX/plugins" / nro
-    payload = built.read_bytes()
-    if payload != (crate / nro).read_bytes() or b"frontier::WeaponFlavorV1" not in payload:
-        raise SystemExit(f"Rebuild {style} with the 07 settings service first")
-    dest = ROOT / "dist/Adam-1-边境武器配套/romfs/nativeNX/plugins" / nro
+version = re.search(r'^version = "([0-9.]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf8"), re.M)[1]
+folders = [relative.split("/")[0], *features.values()]
+expected_nros = {core.name, *(slug + ".nro" for slug in features)}
+out = ROOT / "dist/发布" / f"v{version}-Adam-012"
+
+if args.legacy_hooks:
+    # Historical builds only. The split release uses per-weapon controllers.
+    from package_release import read_overlay, write_arc
+    sys.path.insert(0, str(ROOT))
+    from companion_models import companion_arc
+    from hook_assets import hook_archives
+
+    if not re.search(r'^version = "' + re.escape(version) + r'"$', (hooks / "Cargo.toml").read_text("utf8"), re.M):
+        raise ValueError("Weapon components and Hook plugin must have the same release version")
+    folders.append("Adam-1-边境武器配套")
+    expected_nros.add("adam-weapon-hooks.nro")
+    out = ROOT / "dist/legacy-hooks" / out.name
+    # Isolate the new stage from historical builds with same-name controllers.
+    # The ZIP allowlist is explicit even if a previous output directory exists.
+    if not args.no_build:
+        subprocess.run(["cargo", "forge", "build", "--release"], cwd=hooks, check=True)
+    folder = "Adam-1-边境武器配套/romfs/nativeNX/"
+    stage = ROOT / "dist/hooks" / folder
+    binary = "plugins/adam-weapon-hooks.nro"
+    dest = stage / binary
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(built, dest)
-    main["mods/" + dest.relative_to(ROOT / "dist").as_posix()] = dest
+    shutil.copyfile(hooks / "adam_weapon_hooks.nro", dest)
+    main["mods/" + folder + binary] = dest
 
-# These controllers index generated resources. A later NRO cannot use the
-# old five-cell HUD or the old effect selector order from 1-frontier-weapons.
-archives = ROOT / "dist/Adam-1-边境武器配套/romfs/nativeNX/arc/frontier"
-archives.mkdir(parents=True, exist_ok=True)
-for style in ("tonfa", "magnet-spike"):
-    name = style.replace("-", "_") + ".arc"
-    source = ROOT.parent / style / "dist" / style / "romfs/nativeNX/arc/frontier" / name
-    shutil.copyfile(source, archives / name)
+    # First construct the complete Adam resource banks, then move added selectors
+    # to their tails to preserve every stock controller's original route IDs.
+    archives = ROOT / "target/hook-inputs"
+    archives.mkdir(parents=True, exist_ok=True)
+    for style in ("tonfa", "magnet-spike"):
+        name = style.replace("-", "_") + ".arc"
+        source = ROOT.parent / style / "dist" / style / "romfs/nativeNX/arc/frontier" / name
+        (archives / name).write_bytes(companion_arc(Path(name).stem, source.read_bytes()))
 
-# Keep SA self-contained. No dependency on a new common.arc or its aliases.
-_, resources = read_overlay("switch-axe-extreme")
-if not resources.get((b"effect\\frontier_sa\\particles", ".pel")):
-    raise ValueError("Missing Switch Axe effect library")
-write_arc(archives / "sa.arc", resources)
-for name in ("tonfa.arc", "magnet_spike.arc", "sa.arc"):
-    asset = archives / name
-    if struct.unpack_from("<4sH", asset.read_bytes()) != (b"ARC\0", 17):
-        raise ValueError(f"Invalid weapon archive: {name}")
-    main["mods/" + asset.relative_to(ROOT / "dist").as_posix()] = asset
+    # Keep SA self-contained. No dependency on a new common.arc or its aliases.
+    _, resources = read_overlay("switch-axe-extreme")
+    if not resources.get((b"effect\\frontier_sa\\particles", ".pel")):
+        raise ValueError("Missing Switch Axe effect library")
+    write_arc(archives / "sa.arc", resources)
+    packed = hook_archives(archives)
+    assert set(packed) == {"arc/frontier/" + name for name in ("tonfa.arc", "magnet_spike.arc", "sa.arc")}
+    for key, data in packed.items():
+        if struct.unpack_from("<4sH", data) != (b"ARC\0", 17):
+            raise ValueError(f"Invalid weapon archive: {key}")
+        asset = stage / key
+        asset.parent.mkdir(parents=True, exist_ok=True)
+        asset.write_bytes(data)
+        main["mods/" + folder + key] = asset
 
 assert len({p.casefold() for p in main}) == len(main)
-assert {p.name for p in main.values() if p.suffix == ".nro"} == {
-    core.name, *(slug + ".nro" for slug in features),
-    *(style.replace("-", "_") + ".nro" for style in styles)
-}
-version = re.search(r'^version = "([0-9.]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf8"), re.M)[1]
-out = ROOT / "dist/发布" / f"v{version}-Adam-012"
+assert {p.name for p in main.values() if p.suffix == ".nro"} == expected_nros
 out.mkdir(parents=True,exist_ok=True)
-notes = (ROOT / "测试说明.txt").read_text("utf8")
+notes = (ROOT / "版本说明.txt").read_text("utf8")
 hashes = []
 paths = set()
-for folder in [relative.split("/")[0], *features.values(), "Adam-1-边境武器配套"]:
+for folder in folders:
     files = {p:source for p,source in main.items() if p.startswith(f"mods/{folder}/")}
     assert files and not paths.intersection(files)
     paths.update(files)
@@ -190,3 +230,31 @@ for folder in [relative.split("/")[0], *features.values(), "Adam-1-边境武器�
     print(release, len(files))
 assert paths==set(main)
 (out / "SHA256SUMS.txt").write_text("\n".join(hashes)+"\n", encoding="utf8")
+
+# Historical only. Do not install this patch over the split controller release.
+if args.hook_update:
+    roots = ("mods/Adam-1-武器公共组件/", "mods/Adam-1-边境武器配套/")
+    files = {name: path for name,path in main.items() if name.startswith(roots)}
+    assert len(files) == 5 and {p.name for p in files.values() if p.suffix == ".nro"} == {
+        "adam-weapon-hooks.nro", "paired-weapons.nro"
+    }
+    release = out / f"Adam-武器Hook升级包-v{version}.zip"
+    pending = release.with_suffix(".zip.pending")
+    extra = "升级前请读.txt"
+    guide = ("历史测试包，不适用于正式分目录版。\nAdam 武器 Hook 升级包 v" + version + " 测试版\n\n"
+             "适用于已有 Adam 武器功能的玩家。仅更新武器公共组件和边境武器配套。"
+             "保留既有标准 SDK、Adam SDK、技能与战斗组件、武器日、纹章和上游武器。\n"
+             "退出游戏并备份，将旧 Adam-1-边境武器配套 和 Adam-1-武器公共组件 两个目录完整移出 mods。"
+             "直接合并会留下旧控制器。再把压缩包中的 mods 解压到游戏根目录。\n"
+             "检查其他武器或外观包中的同名 NRO。尤其注意 magnet_spike.nro，"
+             "需要保留 1-frontier-weapons 的原版，可保留独立外观和装备资源。"
+             "配套在上游武器包之后加载。联机双方使用相同版本。\n\n" + notes)
+    with ZipFile(pending,"w",compression=ZIP_DEFLATED) as archive:
+        for name,source in sorted(files.items()):
+            archive.write(source,name)
+        archive.writestr(extra,guide.replace("\n","\r\n").encode("utf-8-sig"))
+    check_payload(pending,dict(sorted(files.items())),[extra])
+    pending.replace(release)
+    digest = hashlib.sha256(release.read_bytes()).hexdigest()
+    release.with_suffix(".zip.sha256").write_text(f"{digest}  {release.name}\n", encoding="utf8")
+    print(release, digest)

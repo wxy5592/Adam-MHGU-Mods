@@ -69,6 +69,8 @@ fn active(actor: u32) -> bool {
         9 => (flavor::GL_DAY, 15),
         16 => (flavor::MAGNET_DAY, 16),
         17 => (flavor::TONFA_DAY, 17),
+        6 => (flavor::LBG_DAY, 19),
+        2 => (flavor::HAMMER_DAY, 20),
         _ => return false,
     };
     if !enabled(bit) || unsafe { get::<u8>(actor, 5068) } & 4 != 0 {

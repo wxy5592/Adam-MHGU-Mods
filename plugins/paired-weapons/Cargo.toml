@@ -1,6 +1,6 @@
 [package]
 name = "paired-weapons"
-version = "3.1.2"
+version = "3.2.2"
 edition = "2024"
 publish = false
 

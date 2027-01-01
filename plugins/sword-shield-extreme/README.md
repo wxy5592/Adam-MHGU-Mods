@@ -1,11 +1,12 @@
 # 极之型单手剑
 
-开发与专项回放 · [武器组件安装](../paired-weapons/README.md#安装)
+分目录版由 `Adam-1-边境武器配套` 提供 `sword_shield_extreme.nro`，本次发行文件的 SHA-256 前八位为 `47474b42`。保留上游 `1-frontier-weapons`，让上述目录在它之后加载。
 
-可选联动从「主菜单 → Adam模组设置 → 武器风味强化 → 片手剑」进入。先装标准版 0-mhgu-sdk、Adam-0-SDK、武器公共组件，按需装武器日或武器纹章。极之型联动另需同版 Adam-1-边境武器配套，保留基础资源和武器包，确保配套控制器最后生效。
+[安装与升级](../../docs/adam.md) · [控制器源码](src/lib.rs) · [游戏内手册](src/manual.txt)
 
+可选联动从「主菜单 → Adam模组设置 → 武器风味强化 → 片手剑」进入。先装标准版 0-mhgu-sdk、Adam-0-SDK、武器公共组件，按需装武器日或武器纹章。
 
-[移植与回放](docs/implementation.md) · [故障排查](docs/implementation.md#故障排查) · [游戏内手册](src/manual.txt) · [构建与验证](#构建与验证) · [启用风格与持刀冲刺](../README.md#共用操作)
+[移植与回放](docs/implementation.md) · [故障排查](docs/implementation.md#故障排查) · [构建与验证](#构建与验证) · [启用风格与持刀冲刺](../README.md#共用操作)
 
 三个狩技槽沿用 GU 的装备和充能规则。持刀推摇杆按 A 使出的回旋斩与同名狩技默认都会放出真空波。
 
@@ -63,9 +64,9 @@ FZ 单手剑为武器 4（`motion/w04.mot`），在 GU 对应武器 1，自定�
 
 ## 构建与验证
 
-[本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除派生输入、刀轨和真空波。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
+[本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除派生输入、刀轨和真空波。变更控制器后请使用匹配的运行时，运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
 
-按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。在仓库根目录执行。
+按[构建说明](../../docs/build.md#本地输入和构建)准备环境和同版标准 SDK。在仓库根目录执行。
 
 ```sh
 python3 plugins/sword-shield-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"

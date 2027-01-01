@@ -9,7 +9,16 @@ sites = set()
 NAME_COLOR, VALUE_COLOR, GREY = 0xFFFFFFFF, 0xFF60F0FF, 0xFF808080
 
 
-MAX = {'激励': '激励+2', '要塞': '要塞+2', '饿狼': '饿狼+2', '状态异常耐性': '状态异常无效【多种】', '豪放': '豪放+3', '反射': '反射+3', '蓄力威力提升': '蓄力威力提升+2', '喝': '青魂', '剑神': '剑神+3', '拔纳术': '拔纳术+2', '手练': '手练+2'}
+GROUPS = (3, 4, 5, 6, 9, 10, 11, 12)
+LABELS = (
+    "饿狼", "状态异常耐性", "豪放", "反射", "激励", "蓄力威力提升", "弹丸节约术", "喝",
+    "吸血", "适应击", "红焰的威光", "巧流", "稳射", "剑神", "缠雷", "拔纳术",
+    "不退之构", "巧击", "要塞", "雌伏", "猛进", "熟练", "幕无", "怪奇",
+    "空隙", "手练", "狮子奋迅",
+)
+MAX = {'吸血': '吸血+2', '红焰的威光': '红焰的威光+2', '适应击': '适应击+2', '激励': '激励+2', '要塞': '要塞+2', '饿狼': '饿狼+2', '状态异常耐性': '状态异常无效【多种】', '豪放': '豪放+3', '反射': '反射+3', '蓄力威力提升': '蓄力威力提升+2', '弹丸节约术': '节约达人', '喝': '青魂', '剑神': '剑神+3', '拔纳术': '拔纳术+2', '手练': '手练+2'}
+
+MAX["稳射"] = "稳射+3"
 
 def enabled(g):
     return bool(g.run(g.symbols["skills_reflect_enabled"]))
@@ -42,8 +51,7 @@ def open_list(g, press, panel, text):
 
 def enter(g, press, panel, text):
     open_list(g, press, panel, text)
-    assert tuple(text[i, 1] for i in (3, 4, 5, 6, 9, 10, 11, 12)) == (
-        "饿狼", "状态异常耐性", "豪放", "反射", "激励", "蓄力威力提升", "喝", "剑神")
+    assert tuple(text[i, 1] for i in GROUPS) == LABELS[:8]
     assert "耐力上限" in text["help"]
     press(DOWN)
     assert all(word in text["help"] for word in ("剧毒", "麻痹", "睡眠", "泡沫", "爆破", "伤害"))
@@ -96,17 +104,22 @@ def set_enabled(vm, on=True, slot=0):
 
 
 def select_label(vm, press, panel, text, label):
-    groups = (3, 4, 5, 6, 9, 10, 11, 12)
-    # Temporary graph fixtures may add a third page.
-    for page in range(3):
-        if any(text.get((i, 1)) == label and text["visible", i] for i in groups):
+    # GU preserves the cursor on a page turn and clamps it on the last page.
+    # Ignore stale strings in hidden groups, including in graph fixtures.
+    pages = (vm.half(panel + 96) + 7) // 8
+    for page in range(pages):
+        if page:
+            previous = vm.half(panel + 92)
+            press(RIGHT)
+            assert vm.half(panel + 92) == (previous + 1) % pages, label
+        if any(text["visible", i] and text[i, 1] == label for i in GROUPS):
+            for _ in GROUPS:
+                group = GROUPS[vm.cpu.mem_read(panel + 89, 1)[0]]
+                if text["visible", group] and text[group, 1] == label:
+                    return group
+                press(DOWN)
             break
-        press(RIGHT)
-        assert vm.half(panel + 92) == page + 1, label
-    index = next(i for i, group in enumerate(groups) if text[group, 1] == label)
-    for _ in range(index):
-        press(DOWN)
-    return groups[index]
+    raise AssertionError((label, text))
 
 
 def choose(vm, label, on, slot, words):
@@ -177,9 +190,13 @@ def verify_lion(vm, path):
     with window(vm, 0, QUEST) as (press, _, panel, text):
         enter(vm, press, panel, text)
         press(RIGHT)
-        assert tuple(text[i, 1] for i in (3, 4, 5, 6, 9, 10, 11, 12)) == ("缠雷", "拔纳术", "不退之构", "要塞", "猛进", "熟练", "怪奇", "手练")
+        assert tuple(text[i, 1] for i in GROUPS) == LABELS[8:16]
         press(RIGHT)
-        assert text[3, 1] == "狮子奋迅" and text[3, 2] == "关"
+        assert tuple(text[i, 1] for i in GROUPS) == LABELS[16:24]
+        press(RIGHT)
+        assert tuple(text[i, 1] for i in GROUPS if text["visible", i]) == LABELS[24:]
+        assert select_label(vm, press, panel, text, "狮子奋迅") == 5
+        assert text[5, 2] == "关"
         description = text["help"]
         assert all(word in description for word in ("攻击", "会心", "异常"))
         assert len(description.split("\r\n")) <= 3 and len(description.encode()) < 512
@@ -194,7 +211,7 @@ def verify_lion(vm, path):
         press(LEFT)
         press(A)
         press(B)
-        assert text[3, 2] == "开" and enabled(vm) and vm.half(panel + 92)==2
+        assert text[5, 2] == "开" and enabled(vm) and vm.half(panel + 92) == 3
         assert int.from_bytes(vm.files[path][8:12], "little") == 3
         assert leave(press) == 2
     set_gouhou(vm)
@@ -230,7 +247,7 @@ def verify_lion(vm, path):
             enter(cold, press, panel, text)
             for i in (3, 4, 5, 6, 9, 10, 11, 12):
                 label = text[i, 1]
-                value = "关" if slot or label in ("喝", "激励") else MAX[label]
+                value = "关" if slot or label in ("喝", "激励", "弹丸节约术") else MAX[label]
                 if not slot and label == "反射":
                     value += " ↑"
                 assert text[i, 2] == value, (slot, label, text[i, 2])
@@ -271,7 +288,8 @@ def verify_restrictions(g):
             enter(g, press, panel, text)
             assert not enabled(g)
             assert (text[6, 2], text[12, 2]) == ("反射+3", "关")
-            for group in (6, 12):
+            for label, value in (("反射", "反射+3"), ("巧流", "关")):
+                group = select_label(g, press, panel, text, label)
                 assert "当前无法发动" in text["help"]
                 assert text["color", group, 1] == text["color", group, 2] == grey
                 press(A)
@@ -279,17 +297,23 @@ def verify_restrictions(g):
                 for key in (A, A):
                     press(key)
                     assert g.get(panel + 116) == 1 and g.files == saved
-                    assert text[3, 2] == ("反射+3" if group == 6 else "关")
+                    assert text[3, 2] == value
                 press(B)
                 press(DOWN)
-                if group == 6:
+                if label == "反射":
                     press(DOWN)
                     assert (text.get(("color", 10, 1), normal) == grey) == (kind != 10)
                     press(DOWN)
+                    assert text[11, 1] == "弹丸节约术" and text.get(("color", 11, 1), normal) == normal
+                    press(RIGHT)
+                    assert select_label(g, press, panel, text, "吸血") == 3
+                    assert text.get(("color", 3, 1), normal) == normal
                     press(DOWN)
-            press(RIGHT)
-            if g.cpu.mem_read(panel + 89, 1)[0]:
-                press(DOWN)
+                    assert text[4, 1] == "适应击"
+                    press(DOWN)
+                    assert text[5, 1] == "红焰的威光"
+            assert text[9, 1] == "稳射" and text.get(("color", 9, 1), normal) == normal
+            assert text["color", 10, 1] == grey and text[10, 1] == "剑神"
             group = select_label(g, press, panel, text, "怪奇")
             assert text[group, 1] == "怪奇" and "追击" in text["help"]
             press(A)
@@ -302,7 +326,7 @@ def verify_restrictions(g):
                 g.run(g.get(g.get(owner)+120), owner)
             else:
                 assert leave(press) == 2
-            for group in (6, 12):
+            for group in (6, 10):
                 assert text["color", group, 1] == normal
                 assert text["color", group, 2] == VALUE_COLOR
             assert g.files == saved
@@ -331,24 +355,63 @@ def verify_restrictions(g):
     equip(10)
     with window(g, 0) as (press, _, panel, text):
         enter(g, press, panel, text)
-        assert (text[6, 2], text[12, 2]) == ("关", "剑神+3")
+        assert (text[6, 2], text[12, 2]) == ("关", "关")
+        press(RIGHT)
+        assert (text[10, 1], text[10, 2]) == ("剑神", "剑神+3")
         assert leave(press) == 2 and g.files == saved
     print("Grey locked rows keep both saved values, cancel previews, restore colors and allow Kaiki")
 
+    for label, value in (("弹丸节约术", "节约达人"), ("空隙", "开"), ("稳射", "稳射+3")):
+        choose(g, label, True, 0, ())
+        saved = dict(g.files)
+        with window(g, 0, QUEST) as (press, _, panel, text):
+            open_list(g, press, panel, text)
+            group = select_label(g, press, panel, text, label)
+            for kind in ((4, 6, 9, 14, 10) if label == "稳射" else (4, 6, 10)):
+                equip(kind)
+                press()
+                assert "当前无法发动" not in text["help"]
+                assert text[group, 2] == value + (" ↑" if label == "弹丸节约术" else "")
+            press(A)
+            press(A)
+            press(RIGHT)
+            assert text[3, 2] == "关"
+            equip(11)
+            press(A)
+            assert g.get(panel + 116) == 1 and text[3, 2] == value and g.files == saved
+            press(B)
+            for kind in (0, 11, 16, 17, 18):
+                equip(kind)
+                press()
+                assert text[group, 2] == value and "当前无法发动" in text["help"]
+                assert text["color", group, 1] == text["color", group, 2] == grey
+            equip(10)
+            press()
+            assert text["color", group, 1] == normal and text["color", group, 2] == VALUE_COLOR
+            manager = g.get(0x1885B58)
+            g.cpu.mem_write(manager + 40028, bytes([1]))
+            press()
+            assert text["color", group, 1] == grey
+            press(A)
+            press(A)
+            assert g.get(panel + 116) == 1 and text[3, 2] == value and g.files == saved
+            g.cpu.mem_write(manager + 40028, bytes([0]))
+            press(B)
+            assert leave(press) == 2
+    print("E453/E454/E523 ranged labels, blocked melee and Prowler, preview cancellation passed")
+
 
 def verify_details(g):
-    groups = (3, 4, 5, 6, 9, 10, 11, 12)
-    labels = ("饿狼", "状态异常耐性", "豪放", "反射", "激励", "蓄力威力提升", "喝",
-              "剑神", "缠雷", "拔纳术", "不退之构", "要塞", "猛进", "熟练", "怪奇", "手练", "狮子奋迅")
+    groups = GROUPS
     headings = ("技能效果：", "发动条件：", "影响范围：")
     saved = dict(g.files)
     with window(g, 0, QUEST) as (press, _, panel, text):
         open_list(g, press, panel, text)
-        for i, label in enumerate(labels):
-            if i in (8, 16):
+        assert g.half(panel + 96) == len(LABELS)
+        for i, label in enumerate(LABELS):
+            if i and i % 8 == 0:
                 press(RIGHT)
-                if g.cpu.mem_read(panel + 89, 1)[0]:
-                    press(DOWN)
+                assert select_label(g, press, panel, text, label) == groups[0]
             elif i:
                 press(DOWN)
             assert text[groups[i % 8], 1] == label
@@ -358,6 +421,10 @@ def verify_details(g):
             names = [text[k, 1] for k in groups[:last+1]]
             assert names[0] == ("技能等级" if label in MAX else "技能开关") and names[-1] == "详情"
             assert all(v.endswith("强化") or v in ("显示队友特效", "伤害显示") for v in names[1:-1])
+            if label == "弹丸节约术":
+                assert names[-2] == "弹丸节约术强化" and text[groups[last-1], 2] == "弹丸节约术强化+1"
+            if label == "空隙":
+                assert not any(v.endswith("强化") for v in names)
             assert not text["visible", groups[last+1]]
             for _ in range(last):
                 press(DOWN)
@@ -370,13 +437,17 @@ def verify_details(g):
                 assert len(text["help"].encode()) < 512 and not set("≤≥?") & set(text["help"])
                 if label == "饿狼" and page == 1:
                     assert "耐力上限不超过25" in text["help"] and "强走" in text["help"]
+                if label == "弹丸节约术" and page == 0:
+                    assert "连续8次" in text["help"] and "两次" in text["help"]
+                if label == "空隙" and page == 1:
+                    assert all(v in text["help"] for v in ("32000", "重弩40秒", "轻弩35秒", "弓30秒"))
                 assert g.get(panel + 116) == 1 and g.files == saved
             press(LEFT)
             press(B)
             assert text[13, 3] == "边境技能" and g.half(panel + 92) == i // 8
             assert g.cpu.mem_read(panel + 89, 1)[0] == i % 8
         assert leave(press) == 2 and g.files == saved
-    print("All 17 single detail rows, 51 help pages, wrap, return and read-only navigation passed")
+    print(f"All {len(LABELS)} single detail rows, {3*len(LABELS)} help pages, wrap, return and read-only navigation passed")
 
 
 def verify(vm):
@@ -553,8 +624,10 @@ def preference(g, label, option, old, new=None, *, locked=False, slot=0):
         press(B)
         assert text[13, 3] == "边境技能" and g.cpu.mem_read(panel + 89, 1)[0] == index
         if locked:
-            assert text["color", group, 1] == NAME_COLOR
-            assert text["color", group, 2] == VALUE_COLOR, (label, text["color", group, 2])
+            # The same layout row can now contain the ranged-only Gap skill.
+            restricted = text[group, 1] == "空隙" and g.cpu.mem_read(g.eq + 1236, 1)[0] not in (4, 6, 10)
+            assert text["color", group, 1] == (GREY if restricted else NAME_COLOR)
+            assert text["color", group, 2] == (GREY if restricted else VALUE_COLOR)
         assert leave(press) == 2
 
 
@@ -565,12 +638,16 @@ def verify_preferences(g):
     damage = "伤害显示"
     preference(g, "反射", peer, "跟随默认", "关")
     preference(g, "饿狼", peer, "跟随默认", "开")
+    preference(g, "弹丸节约术", peer, "跟随默认", "关")
+    preference(g, "空隙", peer, "跟随默认", "开")
     mode(g, "默认开", "强制全开", screen=QUEST)
     preference(g, "反射", peer, "关", locked=True)
+    preference(g, "弹丸节约术", peer, "关", locked=True)
     preference(g, "狮子奋迅", peer, "跟随默认", locked=True)
     preference(g, "反射", damage, "开", "关")
     mode(g, "强制全开", "强制全关")
     preference(g, "饿狼", peer, "开", locked=True)
+    preference(g, "空隙", peer, "开", locked=True)
     mode(g, "强制全关", "默认关")
     preference(g, "狮子奋迅", peer, "跟随默认", "开")
     preference(g, "剑神", damage, "独立显示", "合并显示")
@@ -580,6 +657,9 @@ def verify_preferences(g):
     mode(cold, "默认开", slot=1)
     preference(cold, "反射", peer, "关", "跟随默认")
     preference(cold, "饿狼", peer, "开")
+    for label, expected in (("弹丸节约术", "关"), ("空隙", "开")):
+        preference(cold, label, peer, expected)
+        preference(cold, label, peer, "跟随默认", slot=1)
     preference(cold, "反射", damage, "关")
     preference(cold, "反射", damage, "开", slot=1)
     for label in ("剑神", "怪奇"):

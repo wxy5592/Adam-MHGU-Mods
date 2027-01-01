@@ -66,7 +66,7 @@ pub(super) unsafe fn still_enabled(owner: Owner) -> bool {
 
 // Native blades expose GUARD_ACTIVE. Imported InPlace policies and Valor DB
 // can succeed without this flag. Do not convert arbitrary Super Armor to a GP.
-unsafe fn guarding(owner: Owner) -> (bool, bool) {
+pub(super) unsafe fn guarding(owner: Owner) -> (bool, bool) {
     let actor = owner.actor;
     let current = unsafe { action::current(actor) };
     let custom = action::custom_id(current.0, current.1);
@@ -103,13 +103,14 @@ unsafe fn sample(manager: u32) -> Option<()> {
     }
     let (guarding, held) = unsafe { guarding(owner) };
     let stamina = unsafe { ((actor + 5088) as *const f32).read() };
-    WINDOW.with(|slot| {
+    let fresh = WINDOW.with(|slot| {
         if slot
             .as_ref()
             .is_some_and(|w| w.rank != rank || w.owner != owner || w.area != area)
         {
             *slot = None;
         }
+        let fresh = slot.is_none();
         let w = slot.get_or_insert(Window {
             rank,
             owner,
@@ -130,7 +131,21 @@ unsafe fn sample(manager: u32) -> Option<()> {
             (down || age < 16.).then_some((age + dt).min(16.))
         });
         w.held = guarding && (held || w.held);
+        fresh
     });
+    // Queue the shared chime before a block, even without skill registration.
+    // Only the large jewel can launch its own counter.
+    #[cfg(skill_fx)]
+    if fresh {
+        unsafe {
+            super::reflect::fx::CHIME.preload();
+            if rank == 3 {
+                super::reflect::fx::BANK.preload();
+            }
+        }
+    }
+    #[cfg(not(skill_fx))]
+    let _ = fresh;
     Some(())
 }
 
@@ -166,6 +181,12 @@ unsafe fn on_event(event: Event<'_>) {
                 WINDOW.with(|slot| *slot = None);
             }
         }
+        // 2:60 emits type 17 on a successful timed block, even when
+        // there is no counter. GuardCost is only a probe for ordinary blocks.
+        #[cfg(skill_fx)]
+        Event::Guard { actor, dual, .. } if unsafe { active(actor, dual) } => unsafe {
+            super::reflect::fx::timed_guard(actor);
+        },
         Event::GuardCost { actor, waive } if unsafe { active(actor, false) } => {
             // 2C5054 starts a 26-frame minimum hold. Let 2C515C process
             // release on the next update, without forcing a roll, ending a

@@ -11,6 +11,42 @@ const PREFIX: u32 = 0xa652_0000;
 const FLAGS: u32 = 0x19ad8000; // T162, E528, E252, E501, E494 and T182. Preserve the legacy two-bit tags.
 const TAG: u32 = MASK & !FLAGS;
 
+// GU 203ADC/203C68 use mAffinityNear (+10) only for Prowlers. Preserve
+// all 47 native parameter bits and the original 17-bit overlay for old peers.
+// Keep the original visual-only tags when neither rank is present.
+const PLAIN: u16 = 0xf5a0;
+const POINT: u16 = 0xf5b0;
+const VISUAL: u16 = 0xf5c0;
+const LEGACY_FX: u16 = 0xf51c;
+const CURRENT_FX: u16 = 0xf51d;
+// katsu::peer sends its own one-hop message before rank listeners run.
+const KATSU_RELAY: u16 = 0x4b53;
+
+fn split_tag(tag: u16) -> (u16, u8) {
+    let ranks = (tag & 15) as u8;
+    if (1..=11).contains(&ranks) {
+        match tag & !15 {
+            PLAIN => return (0, ranks),
+            POINT => return (LEGACY_FX, ranks),
+            VISUAL => return (CURRENT_FX, ranks),
+            _ => {}
+        }
+    }
+    (tag, 0)
+}
+
+fn join_tag(visual: u16, ranks: u8) -> u16 {
+    if ranks == 0 {
+        return visual;
+    }
+    let marker = match visual {
+        LEGACY_FX => POINT,
+        CURRENT_FX => VISUAL,
+        _ => PLAIN,
+    };
+    marker | u16::from(ranks)
+}
+
 unsafe fn read<T: Copy>(base: u32, offset: u32) -> T {
     unsafe { ((base + offset) as *const T).read() }
 }
@@ -22,6 +58,13 @@ pub(super) unsafe fn prepare(packet: u32) {
     let raw = unsafe { high.read() };
     if raw & TAG == PREFIX && raw & FLAGS != 0 {
         unsafe { high.write(raw & !MASK) };
+    }
+    // Restore an old visual header so visuals::pack can discard the stale
+    // payload even when the next frame only carries a gameplay rank.
+    let tag = (packet + 10) as *mut u16;
+    let (visual, ranks) = split_tag(unsafe { tag.read() });
+    if ranks != 0 {
+        unsafe { tag.write(visual) };
     }
 }
 
@@ -64,6 +107,7 @@ unsafe fn identity(actor: u32) -> Option<Identity> {
 struct Remote {
     owner: Identity,
     remaining: f32,
+    rank: u8,
 }
 
 // Independent lifetimes, one shared packet. Publishing refreshes both
@@ -97,7 +141,10 @@ impl Channel {
 
     pub(in crate::skills) const fn quest_wide(flag: u32) -> Self {
         assert!(flag.count_ones() == 1 && flag & FLAGS != 0);
-        Self { cross_area: true, ..Self::new(flag) }
+        Self {
+            cross_area: true,
+            ..Self::new(flag)
+        }
     }
 
     unsafe fn owner(&self, actor: u32) -> Option<Identity> {
@@ -126,35 +173,53 @@ impl Channel {
             if active {
                 let prior = if raw & TAG == PREFIX { raw & FLAGS } else { 0 };
                 high.write((raw & !MASK) | PREFIX | prior | self.flag);
-                let owner = self.owner(actor);
-                self.sent.with(|last| *last = owner.map(|id| (id, 60.)));
-            } else {
-                self.sent.with(|last| *last = None);
             }
+            self.remember(actor, active);
         }
     }
 
+    unsafe fn remember(&self, actor: u32, active: bool) {
+        let owner = if active {
+            unsafe { self.owner(actor) }
+        } else {
+            None
+        };
+        self.sent.with(|last| *last = owner.map(|id| (id, 60.)));
+    }
+
     pub(in crate::skills) unsafe fn receive(&self, slot: usize, packet: u32) {
+        let raw = unsafe { read::<u32>(packet, 20) };
+        let on = raw & (TAG | self.flag) == PREFIX | self.flag;
+        unsafe { self.receive_rank(slot, u8::from(on)) }
+    }
+
+    unsafe fn receive_rank(&self, slot: usize, rank: u8) {
         unsafe {
             let remote = Roster::current()
                 .and_then(|r| r.peer(slot))
-                .filter(|_| read::<u32>(packet, 20) & (TAG | self.flag) == PREFIX | self.flag)
+                .filter(|_| rank != 0)
                 .and_then(|actor| self.owner(actor))
                 .map(|owner| Remote {
                     owner,
                     remaining: 180.,
+                    rank,
                 });
             self.peers.with(|peers| peers[slot] = remote);
         }
     }
 
     pub(in crate::skills) unsafe fn enabled(&self, actor: u32) -> bool {
+        unsafe { self.rank(actor) != 0 }
+    }
+
+    unsafe fn rank(&self, actor: u32) -> u8 {
         let Some(slot) = (unsafe { Roster::current() }).and_then(|r| r.peer_index(actor)) else {
-            return false;
+            return 0;
         };
         self.peers
             .with(|peers| peers[slot])
-            .is_some_and(|p| unsafe { p.owner.actor == actor && self.owner(actor) == Some(p.owner) })
+            .filter(|p| unsafe { p.owner.actor == actor && self.owner(actor) == Some(p.owner) })
+            .map_or(0, |p| p.rank)
     }
 
     pub(in crate::skills) unsafe fn tick(&self, roster: Option<&Roster>, active: bool) {
@@ -204,6 +269,85 @@ impl Channel {
             }
             publish(actor);
         }
+    }
+}
+
+// A single rank per sender and skill. The heartbeat and stale owner checks
+// are shared with the original boolean flags, independently of FX preferences.
+pub(in crate::skills) struct RankChannel {
+    channel: Channel,
+    shift: u8,
+    limit: u8,
+}
+pub(in crate::skills) static MAKUNASHI: RankChannel = RankChannel::new(0, 3);
+pub(in crate::skills) static FLAME: RankChannel = RankChannel::new(2, 2);
+
+impl RankChannel {
+    const fn new(shift: u8, limit: u8) -> Self {
+        Self {
+            channel: Channel::new(0),
+            shift,
+            limit,
+        }
+    }
+
+    pub(in crate::skills) fn running(&self) -> bool {
+        self.channel.sent.with(|s| s.is_some())
+            || self.channel.peers.with(|p| p.iter().any(Option::is_some))
+    }
+
+    pub(in crate::skills) fn reset(&self) {
+        self.channel.sent.with(|s| *s = None);
+        self.channel.peers.with(|p| p.fill(None));
+    }
+
+    pub(in crate::skills) fn changed(&self) {
+        self.channel.changed();
+    }
+
+    pub(in crate::skills) unsafe fn send(&self, actor: u32, packet: u32, rank: u8) {
+        unsafe {
+            if hunter::local() != Some(actor) || read::<u16>(packet, 10) == KATSU_RELAY {
+                return;
+            }
+            let active = (1..=self.limit).contains(&rank);
+            if active {
+                let tag = (packet + 10) as *mut u16;
+                let (visual, prior) = split_tag(tag.read());
+                let next = (prior & !(3 << self.shift)) | (rank << self.shift);
+                tag.write(join_tag(visual, next));
+            }
+            self.channel.remember(actor, active);
+        }
+    }
+
+    pub(in crate::skills) unsafe fn receive(&self, slot: usize, packet: u32) {
+        let tag = unsafe { read::<u16>(packet, 10) };
+        if tag == KATSU_RELAY {
+            return;
+        }
+        let (_, ranks) = split_tag(tag);
+        unsafe { self.channel.receive_rank(slot, (ranks >> self.shift) & 3) };
+    }
+
+    pub(in crate::skills) unsafe fn rank(&self, actor: u32) -> u8 {
+        // A remote hunter may stay in the roster across a faint or the
+        // observer's own area transition even without a new snapshot.
+        unsafe {
+            let rank = self.channel.rank(actor);
+            if rank != 0
+                && hunter::is_alive(actor)
+                && hunter::local().is_some_and(|me| hunter::area(me) == hunter::area(actor))
+            {
+                rank
+            } else {
+                0
+            }
+        }
+    }
+
+    pub(in crate::skills) unsafe fn tick(&self, roster: Option<&Roster>, rank: u8) {
+        unsafe { self.channel.tick(roster, rank > 0) };
     }
 }
 

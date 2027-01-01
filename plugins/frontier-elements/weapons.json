@@ -1,0 +1,23 @@
+[
+  {"weapon": 0, "id": 200, "source": "weapon/adam_relic_00.json", "pc_row": 16362, "compound_id": 7, "basis": "status", "sha256": "271eca632eba5cfdf3f1a641bf4067c8fe56a1de18147079d66c5d465a9436e5"},
+  {"weapon": 0, "id": 207, "source": "weapon/adam_relic_00.json", "pc_row": 8220, "compound_id": 7, "basis": "status", "sha256": "b3d20d76da4b56d260551098a2428368a45e803fa928368705c5a83e11674761"},
+  {"weapon": 0, "id": 208, "source": "weapon/adam_relic_00.json", "pc_row": 11670, "compound_id": 7, "basis": "status", "sha256": "2ceaa6b250175393ba9c65c01f87c89b21c9e0be2fb6281624a8878687792cd9"},
+  {"weapon": 0, "id": 209, "source": "weapon/adam_relic_00.json", "pc_row": 13485, "compound_id": 7, "basis": "status", "sha256": "e0a1dbc31f23e74a9d909a1ac9dd378eb48572318b7f2ff49acbe027294ed40b"},
+  {"weapon": 1, "id": 200, "source": "weapon/adam_relic_01.json", "pc_row": 17214, "compound_id": 7, "basis": "status", "sha256": "892e096d4c69b3807b1f643c1e362b69b46bf041a186ae8dbb5b1fc896c69198"},
+  {"weapon": 1, "id": 201, "source": "weapon/adam_relic_01.json", "pc_row": 13366, "compound_id": 7, "basis": "status", "sha256": "597a782eb43bdf14900abdd4d2b732918d322148976e53b4152004b8a0a7b0d7"},
+  {"weapon": 1, "id": 202, "source": "weapon/adam_relic_01.json", "pc_row": 13367, "compound_id": 7, "basis": "status", "sha256": "c35572ca583e4eb4c8f19c0f7d440d6df8bb8b954d62fb0acf8050580438d764"},
+  {"weapon": 8, "id": 200, "source": "weapon/adam_guan_axe.json", "pc_row": 14675, "compound_id": 6, "basis": "status", "sha256": "d2b3ac265e5873d7c289ff7a390d335db609eda3f672451d66f98894afbe533e"},
+  {"weapon": 11, "id": 200, "source": "weapon/adam_relic_11.json", "pc_row": 16890, "compound_id": 13, "basis": "element", "sha256": "b59e44de04980bfde6d6d563bf98b0247088801ec5db9618724f8a4e772a1a30"},
+  {"weapon": 11, "id": 201, "source": "weapon/adam_relic_11.json", "pc_row": 15081, "compound_id": 13, "basis": "element", "sha256": "038b3ef8c71f269d7dfb23b120227b8fc439b142cf680505a07d8fdfa4a48f3a"},
+  {"weapon": 11, "id": 202, "source": "weapon/adam_relic_11.json", "pc_row": 15082, "compound_id": 13, "basis": "element", "sha256": "2020140474c560333b8348dac1b67da7f80127ba00e702be6e80db3c5e0f6369"},
+  {"weapon": 16, "id": 4194, "source": "weapon/w16/magnet_spike.json", "origin": "user_gu", "compound_id": 8, "basis": "element", "sha256": "f88d12ce7e4bb4701384e7b3f729afdd9fc7d37e01187750b7a206ad5eb0fd18"},
+  {"weapon": 17, "id": 4397, "source": "weapon/w17/tonfa.json", "pc_row": 13699, "compound_id": 14, "basis": "status", "sha256": "d7ae5154595747017cfa401d9d37de5c825361e31414936c3bc03d26caa74de9"},
+  {"weapon": 17, "id": 4445, "source": "weapon/w17/tonfa.json", "pc_row": 11596, "compound_id": 8, "basis": "element", "sha256": "51bbc9a437c25c7e461e5fcfedd10012991d57bd36c51b06aeee877472d63f4a"},
+  {"weapon": 17, "id": 4466, "source": "weapon/w17/tonfa.json", "pc_row": 11242, "compound_id": 13, "basis": "element", "sha256": "4f2b9f143404895fc0620ea7c92632384f2cff44c985a4b2342f5518261d254e"},
+  {"weapon": 17, "id": 4468, "source": "weapon/w17/tonfa.json", "pc_row": 11599, "compound_id": 10, "basis": "element", "sha256": "6934eb363a5a83de2ee89ecefa8349f0ca7178ef84f89a64b3c23825959438f4"},
+  {"weapon": 17, "id": 4469, "source": "weapon/w17/tonfa.json", "pc_row": 15305, "compound_id": 13, "basis": "element", "sha256": "64cb9f7231d1cdbb96ddb9eefc8fd38ea1893b55e84038e3c1a0dd03bb8acce7"},
+  {"weapon": 17, "id": 4470, "source": "weapon/w17/tonfa.json", "pc_row": 11606, "compound_id": 11, "basis": "element", "sha256": "ad64d9c264b2487c64a6e57faf6e54b36e06f228ad04bbf67632cde54b1e50f0"},
+  {"weapon": 17, "id": 4471, "source": "weapon/w17/tonfa.json", "pc_row": 13699, "compound_id": 14, "basis": "element", "sha256": "5abff48a52e6aedbc76678fd749fe1fb897180bc1b5d985058266f982eb254b4"},
+  {"weapon": 17, "id": 4472, "source": "weapon/w17/tonfa.json", "pc_row": 11606, "compound_id": 11, "basis": "primary_keep_secondary", "sha256": "5568ce0fd2e0f17a4a2fbcdc363af69f1fb9ddb6cdda7399c3091528213d6c95"},
+  {"weapon": 17, "id": 4474, "source": "weapon/w17/tonfa.json", "pc_row": 17147, "compound_id": 7, "basis": "element", "sha256": "0380d7686ae1154c01ec8270d222607935dad437e88922a1845a40e3fc14885b"}
+]

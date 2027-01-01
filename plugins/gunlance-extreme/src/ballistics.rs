@@ -1,13 +1,15 @@
 //! Frontier type 38 contacts and damage parameters.
 use crate::{WEAPON, native, program, read, shell};
 use alloc::vec::Vec;
+use mhgu_sdk::hunter::party::{self, Member};
 use mhgu_sdk::{
-    combat::collision::{CachedHitShape, ContactPool, FixedDamage, scene_frames},
-    sync::Shared,
-    weapon::{
-        Element,
-        style::{action::melee, hunter, particle, remote::Roster, world_contact},
+    combat::{
+        collision::{CachedHitShape, ContactPool, FixedDamage, scene_frames},
+        hit::{HitContext, HitPolicy},
     },
+    hunter, particle,
+    sync::Shared,
+    weapon::{Element, style::remote::Roster},
 };
 
 const PARAMETERS: &[u8] = include_bytes!("../target/assets/shell_parameters.bin");
@@ -65,10 +67,9 @@ struct Profile {
 }
 
 struct ShotContact {
-    owner: u32,
+    owner: Option<Member>,
     motion: u16,
     area: u8,
-    peer: Option<usize>,
     pose: [f32; 16],
     shape: usize,
     expands: bool,
@@ -110,7 +111,7 @@ pub(super) unsafe fn weapon_element(actor: u32) -> (Element, u16) {
 /// excluding Wyvern Fire) by the hunter's matching single-element attack skill
 /// (`+2` -> 1.2x, `+1` -> 1.1x) and global Element Atk Up/Down (`1.1x` / `0.9x`).
 /// Skill IDs match GU `E3750`/`E23C8` (`dword_159FF3C`, `76`/`319`, `77`).
-unsafe fn element_skill_scale(actor: u32, attribute: Element) -> (u64, u64) {
+unsafe fn element_skill_scale(actor: u32, attribute: Element, flame: u32) -> (u64, u64) {
     let specific = match attribute.id() {
         1 => Some((61, 62)),
         2 => Some((64, 65)),
@@ -125,10 +126,11 @@ unsafe fn element_skill_scale(actor: u32, attribute: Element) -> (u64, u64) {
     let mut num = 1u64;
     let mut den = 1u64;
     unsafe {
-        if hunter::has_skill(actor, plus2) {
+        let fire = if attribute.id() == 1 { flame } else { 0 };
+        if fire == 2 || hunter::has_skill(actor, plus2) {
             num *= 12;
             den *= 10;
-        } else if hunter::has_skill(actor, plus1) {
+        } else if fire == 1 || hunter::has_skill(actor, plus1) {
             num *= 11;
             den *= 10;
         }
@@ -353,11 +355,18 @@ pub(super) unsafe fn fire(
         let attack = (native!(0xe0b54, equipment + 4, 0) as i32).max(0) as f32;
         let grade = hunter::sharpness_grade(actor);
         // GU exposes two tiers. Map its upper tier to Frontier's upper tier.
-        let artillery = if shell::artillery_expert(actor) {
+        let flame = mhfz_sdk::combat::gunlance::flame(actor);
+        let native_artillery = if shell::artillery_expert(actor) {
             3
         } else {
             u32::from(hunter::has_skill(actor, 176))
         };
+        // Keep the native tier for heat and cooldown. E472/E473 affect damage only.
+        let artillery = native_artillery.max(match flame {
+            1 => 2,
+            2 => 3,
+            _ => 0,
+        });
         let bombardier = hunter::has_food_skill(actor, 42);
         let directions: &[u8] = match shot.angle {
             2 => &[2, 3],
@@ -365,10 +374,8 @@ pub(super) unsafe fn fire(
             _ => &[0],
         };
         let area = hunter::area(actor);
-        let peer = if local {
-            None
-        } else {
-            Roster::current().and_then(|roster| roster.peer_index(actor))
+        let Some(key) = party::member(actor) else {
+            return;
         };
         CONTACTS.with(|contacts| {
             for &direction in directions {
@@ -381,7 +388,7 @@ pub(super) unsafe fn fire(
                 } else {
                     Element::FIRE
                 };
-                let element_skill = element_skill_scale(actor, shot_attr);
+                let element_skill = element_skill_scale(actor, shot_attr, flame);
                 let p = profile(
                     shot,
                     direction,
@@ -402,13 +409,13 @@ pub(super) unsafe fn fire(
                 }
                 let index = contacts
                     .iter()
-                    .position(|hit| hit.owner == 0)
+                    .position(|hit| hit.owner.is_none())
                     .unwrap_or_else(|| {
                         contacts.push(ShotContact {
-                            owner: 0,
+                            owner: None,
                             motion: 0,
                             area,
-                            peer,
+
                             pose,
                             shape: 0,
                             expands: false,
@@ -422,10 +429,10 @@ pub(super) unsafe fn fire(
                         contacts.len() - 1
                     });
                 let hit = &mut contacts[index];
-                hit.owner = actor;
+                hit.owner = Some(key);
                 hit.motion = read(actor, 1204);
                 hit.area = area;
-                hit.peer = peer;
+
                 hit.pose = pose;
                 hit.shape = p.shape;
                 hit.impact = p.stun != 0;
@@ -435,8 +442,9 @@ pub(super) unsafe fn fire(
                 hit.repeat = p.repeat;
                 hit.next_hit = 0.;
                 let contact = hit.contact.iter().next().unwrap();
-                contact.prepare_fixed_damage(
+                HitPolicy::DEFAULT.fixed(
                     actor,
+                    contact,
                     FixedDamage {
                         physical: p.physical,
                         element: p.element,
@@ -458,7 +466,7 @@ pub(super) unsafe fn fire(
     }
 }
 
-unsafe extern "C" fn pass(manager: u32) {
+pub(super) unsafe extern "C" fn pass(manager: u32) {
     let frames = scene_frames();
     if frames == 0. {
         return;
@@ -468,30 +476,25 @@ unsafe extern "C" fn pass(manager: u32) {
     let area = local.map(|actor| unsafe { hunter::area(actor) });
     unsafe { crate::sound::advance(frames, roster.as_ref(), area) };
     CONTACTS.with(|contacts| {
-        let mut local_active = None;
-        for hit in contacts.iter_mut().filter(|hit| hit.owner != 0) {
-            let contact = hit.contact.iter().next().unwrap();
-            let live = if let Some(peer) = hit.peer {
-                roster
-                    .as_ref()
-                    .and_then(|roster| roster.peer_index(hit.owner))
-                    == Some(peer) && unsafe {
-                        hunter::area(hit.owner) == hit.area && hunter::equipped_weapon(hit.owner) == Some(WEAPON)
-                    }
-            } else {
-                local == Some(hit.owner) && *local_active.get_or_insert_with(|| unsafe {
-                    hunter::equipped_weapon(hit.owner) == Some(WEAPON)
-                        && mhgu_sdk::weapon::style::selected(WEAPON) == Some(crate::STYLE_ID)
-                })
+        for hit in contacts.iter_mut() {
+            let Some(key) = hit.owner else {
+                continue;
             };
+            let contact = hit.contact.iter().next().unwrap();
+            let live = roster.as_ref().and_then(|r| r.get(key.index())) == Some(key)
+                && unsafe {
+                    hunter::area(key.actor) == hit.area
+                        && hunter::equipped_weapon(key.actor) == Some(WEAPON)
+                }
+                && (!key.role.controlled() || key.style() == Some(crate::STYLE_ID));
             if !live
                 || area != Some(hit.area)
-                || unsafe { read::<u16>(hit.owner, 1204) } != hit.motion
+                || unsafe { read::<u16>(key.actor, 1204) } != hit.motion
                 || hit.age >= hit.duration
                 || !contact.enabled()
             {
                 contact.disable();
-                hit.owner = 0;
+                hit.owner = None;
                 continue;
             }
             if hit.expands && hit.age >= 8. {
@@ -503,7 +506,7 @@ unsafe extern "C" fn pass(manager: u32) {
             if hit.repeat != 0 && contact.struck_monster() {
                 if hit.repeat & 15 == 0 {
                     contact.disable();
-                    hit.owner = 0;
+                    hit.owner = None;
                     continue;
                 }
                 if hit.age < hit.next_hit {
@@ -520,10 +523,12 @@ unsafe extern "C" fn pass(manager: u32) {
     });
 }
 
-unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
+pub(super) unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
     CONTACTS.with(|contacts| {
         let Some(hit) = contacts.iter().find(|hit| {
-            hit.owner == owner && hit.contact.iter().next().unwrap().as_raw() == address
+            hit.owner
+                .is_some_and(|key| key.actor == owner && key.current())
+                && hit.contact.iter().next().unwrap().as_raw() == address
         }) else {
             return 0;
         };
@@ -545,38 +550,28 @@ pub(super) unsafe fn preload() {
     unsafe { SHAPE.preload() };
 }
 
-extern "C" fn begin_hunt() {
+pub(super) extern "C" fn begin_hunt() {
     crate::battle::reset_peers();
     crate::sound::clear_blasts();
     CONTACTS.with(|contacts| {
-        for hit in contacts.iter_mut().filter(|hit| hit.owner != 0) {
+        for hit in contacts.iter_mut().filter(|hit| hit.owner.is_some()) {
             hit.contact.iter().next().unwrap().disable();
-            hit.owner = 0;
+            hit.owner = None;
         }
     });
 }
 
-pub(super) fn bind() -> bool {
-    // Shells use world contacts. Only the hunt boundary is needed here.
-    extern "C" fn ignore_strike(
-        _: u32, _: &mhgu_sdk::combat::collision::hurt::MonsterSpawn, _: melee::StrikePower, _: f32,
-    ) {}
-    static HUNT: melee::MonsterStrikes = melee::MonsterStrikes {
-        begin_hunt,
-        contact: ignore_strike,
-    };
-    unsafe {
-        melee::bind_monster_strikes(crate::STYLE_ID, &HUNT)
-            && world_contact::bind(crate::STYLE_ID, expand)
-            && world_contact::bind_pass(crate::STYLE_ID, pass)
-            && world_contact::bind_impact(crate::STYLE_ID, impact)
-    }
-}
-
-unsafe extern "C" fn impact(owner: u32, address: u32, position: &[f32; 3]) {
-    let matched = CONTACTS.with(|contacts| contacts.iter().any(|hit| {
-        hit.impact && hit.owner == owner && hit.contact.iter().next().unwrap().as_raw() == address
-    }));
+pub(super) unsafe extern "C" fn impact(ctx: &HitContext, position: &[f32; 3], _: f32) {
+    let (owner, address) = (ctx.actor, ctx.hit);
+    let matched = CONTACTS.with(|contacts| {
+        contacts.iter().any(|hit| {
+            hit.impact
+                && hit
+                    .owner
+                    .is_some_and(|key| key.actor == owner && key.current())
+                && hit.contact.iter().next().unwrap().as_raw() == address
+        })
+    });
     if matched {
         unsafe { crate::fx::impact(*position) };
     }

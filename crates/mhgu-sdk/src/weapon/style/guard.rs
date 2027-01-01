@@ -153,6 +153,37 @@ mod stance {
     #[repr(C)]
     pub struct Stance(pub extern "C" fn(u32, u16) -> bool);
 
+    // V2 stores this pointer for subsequent hits. Never pass a temporary or
+    // a V1 angle as the second argument of the V2 entry.
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct Feedback {
+        pub effect: bool,
+        pub sound: bool,
+    }
+
+    pub type GuardFeedback = unsafe extern "C" fn(u32, &[f32; 3], u16) -> Feedback;
+
+    #[repr(C)]
+    pub struct GuardStance {
+        pub half_angle: u16,
+        pub feedback: Option<GuardFeedback>,
+    }
+
+    #[repr(transparent)]
+    struct StanceV2(extern "C" fn(u32, &'static GuardStance) -> bool);
+
+    /// Register a persistent stance. V1 can supply the cone only, so use
+    /// it solely for stances that request GU's normal audiovisual feedback.
+    pub fn bind_guard_stance(style: u32, stance: &'static GuardStance) -> bool {
+        const V2: service::Endpoint<StanceV2> =
+            service::Endpoint::new(c"mhgu::GuardStanceV2", *b"GST2");
+        if let Some(api) = unsafe { V2.find_on_game_thread() } {
+            return (api.0)(style, stance);
+        }
+        stance.feedback.is_none() && bind_stance(style, stance.half_angle)
+    }
+
     /// Enable an extension weapon's ordinary guard using a cone in GU angle units.
     /// Zero disables the stance. Recoil and costs remain native.
     pub fn bind_stance(style: u32, half_angle: u16) -> bool {
@@ -166,7 +197,7 @@ mod stance {
     }
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub use stance::{Stance, bind_stance, publish_stance};
+pub use stance::{Feedback, GuardFeedback, GuardStance, Stance, bind_guard_stance, bind_stance, publish_stance};
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod private_entry {

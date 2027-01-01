@@ -1,0 +1,29 @@
+{
+  "layout": "0f76432-adam-split-v3",
+  "base_sha256": "b8e2b278ee5d55260dfe3845c2ad6f808bb4bdbc8b7eacfe0cc2103c1a2f2615",
+  "manifest_sha256": "cf261975243dcf4159aaeec92cb32dcc6dbe63e938b49cc827d548a6a5fffb29",
+  "order_sha256": "964b318ed5175d80ac2406773c392a81fdc47983fedfd1cdae4bd6c15aae5059",
+  "license_sha256": "5f60393e322bccd6b52725b8cd425d09c517b3b0edf75e455c983614ae0de21c",
+  "archive": "dist/发布/Adam-龙识船换区修复版/Adam-分目录覆盖版.zip",
+  "sha256": "244b4d7b05badbb9388f7aed290ed5b80b554e70bfa441096030a0996a1a6091",
+  "standalone": {
+    "Adam-1-边境武器配套": {
+      "layout": "0f76432-adam-split-v3",
+      "base_sha256": "b8e2b278ee5d55260dfe3845c2ad6f808bb4bdbc8b7eacfe0cc2103c1a2f2615",
+      "manifest_sha256": "4126f44d19bd88c8f7b799e4b77844ed9ab77f363f045b32cbd8f0a7980043fe",
+      "order_sha256": "36c822f9104004a46745347b8f5eac12e65aae416111f70ebde7a407130e2e3e",
+      "license_sha256": "5f60393e322bccd6b52725b8cd425d09c517b3b0edf75e455c983614ae0de21c",
+      "archive": "dist/发布/Adam-龙识船换区修复版/Adam-1-边境武器配套/Adam-1-边境武器配套.zip",
+      "sha256": "ec5609c37b5d537d4bd348023ec9f62ec7b43002864827ef93a0c8f51bbce9b8"
+    },
+    "Adam-新增武器合集": {
+      "layout": "0f76432-adam-split-v3",
+      "base_sha256": "b8e2b278ee5d55260dfe3845c2ad6f808bb4bdbc8b7eacfe0cc2103c1a2f2615",
+      "manifest_sha256": "e3e7531c23d6669514765adfa28f25e16ce566bd7ee752c0b32fd835133e7064",
+      "order_sha256": "b5f96f232af2cc14ea4f09046492d712ef8ead082498f62992797c18f6df1837",
+      "license_sha256": "5f60393e322bccd6b52725b8cd425d09c517b3b0edf75e455c983614ae0de21c",
+      "archive": "dist/发布/Adam-龙识船换区修复版/Adam-新增武器合集/Adam-新增武器合集.zip",
+      "sha256": "a947eb04be1ef1d1d18ddde418e81edcacd5b19d726ab5ea1e02f9407c603b9f"
+    }
+  }
+}

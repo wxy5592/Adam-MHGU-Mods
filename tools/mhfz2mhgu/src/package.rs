@@ -7,7 +7,7 @@ use mhgu_resource::{
 };
 use std::{collections::BTreeMap, path::Path};
 
-fn template(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn template(path: &Path) -> Result<Vec<u8>> {
     let data = read(path)?;
     if data.starts_with(b"MRL\0") {
         return Ok(data);
@@ -69,7 +69,7 @@ pub fn build(
     arc::encode(&assets)
 }
 
-fn appearance(
+pub(crate) fn appearance(
     source: &[u8],
     images: &[u8],
     rig: &mhf_resource::rig::Rig,

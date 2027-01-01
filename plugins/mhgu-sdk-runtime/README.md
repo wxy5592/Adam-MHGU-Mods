@@ -1,5 +1,7 @@
-# 标准 SDK 回放依赖
+# 标准 SDK 运行时
 
-此目录仅保留 Adam 插件和配套武器用到的共用回放脚本。标准 SDK 运行时由[上游项目](https://github.com/super-wzk/mhgu-mods)提供。请单独准备标准版 `0-mhgu-sdk`，参见[构建准备](../../docs/build.md)与[插件索引](../README.md)。
+该目录对应分目录覆盖版使用的非 Z 位标准运行时，含换区时的扩展装备记录检查。目标为 GU 1.4，编译依赖见 [Cargo.toml](Cargo.toml) 和[构建说明](../../docs/build.md)。
 
-部分通用测试也覆盖其他上游内容，运行对应分支时需要单独提供测试对象。本仓库不包含上游的怪物、任务、地图或探险武器插件。
+在本目录执行 `cargo forge build --release`。成品在发行包中提供为 `0-mhgu-sdk/romfs/nativeNX/plugins/mhgu-sdk.nro`。游戏中只加载一份标准 SDK，Adam 设置服务另由 [Adam SDK](../adam-sdk-runtime/README.md) 提供。
+
+[安装指南](../../docs/adam.md) · [公共回放脚本](tests/gu_replay.py) · [上游许可](../../LICENSE.upstream)

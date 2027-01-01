@@ -242,7 +242,7 @@ pub(super) const PURSUIT: Skill = Skill {
                             bonus.set(bonus.get().saturating_add(10));
                         }
                     }
-                    Event::DamageTotal { hit, bonus } => {
+                    Event::DamageTotal { hit, bonus, .. } => {
                         if let Some((kind, [_, poison, para])) = matched(hit, 6) {
                             let (p, m) = if hit.percent == 100 {
                                 correction(kind).unwrap_or_default()

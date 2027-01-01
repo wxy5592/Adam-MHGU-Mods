@@ -117,10 +117,15 @@ unsafe fn eligible(actor: u32) -> bool {
         let value = |offset: u32| *((actor + offset) as *const f32);
         hunter::is_alive(actor)
             && value(5092) > 0.
-            && value(5092) <= 150.
-            && value(10500) <= 0.
-            && value(10768) <= 0.
+            && (super::direct::active(MENU.effect_id)
+                || (value(5092) <= 150. && value(10500) <= 0. && value(10768) <= 0.))
     }
+}
+
+#[cfg(skill_fx)]
+pub(super) unsafe fn icon(actor: u32) -> bool {
+    // The two ranks share case 3, including the rank without a critical flash.
+    unsafe { eligible(actor) && (FIRST.enabled() || SKILL.enabled()) && owner(actor).is_some() }
 }
 
 unsafe fn active(actor: u32) -> bool {
@@ -204,7 +209,7 @@ unsafe fn on_event(event: Event<'_>) {
 use mhgu_sdk::weapon::style::particle::Bank;
 
 #[cfg(skill_fx)]
-pub(super) static BANK: Bank = Bank::new(
+pub(super) static BANK: Bank = Bank::new_async(
     cr"effect\frontier_garou\particles",
     include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),

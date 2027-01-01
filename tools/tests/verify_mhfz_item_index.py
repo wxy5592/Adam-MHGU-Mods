@@ -1,4 +1,5 @@
-"""Regression against the user's read-only PC tables and Vita IDA export."""
+"""核对 MHF-Z 道具索引与四件发布道具。翻译表、IDA 导出及外部模组目录均为可选输入。"""
+import argparse
 from pathlib import Path
 import sys
 
@@ -10,10 +11,38 @@ def exact(items, query):
     return [r["fz"] for rank, r in idx.search(items, query) if rank == 0]
 
 
+def verify_providers(mods, expected):
+    # providers() always indexes the repository alongside the input folder.
+    found = idx.providers(mods or idx.ROOT / "plugins")
+    for item in (21537, 21548, 24358, 24750):
+        assert any("plugins/extra-items/src/items/" in Path(p).as_posix()
+                   for p in found[item]), f"Missing Adam item GU{item}"
+    if mods:
+        # A local source record must not satisfy an external fixture assertion.
+        for item in expected or [21537]:
+            paths = [(idx.HOME / p).resolve() for p in found[item]]
+            if not any(p.is_relative_to(mods) and "romfs/nativeNX/table/item/" in p.as_posix()
+                       for p in paths):
+                raise AssertionError(f"Missing external item GU{item} under {mods}")
+
+
 def main():
-    data = idx.load_dat(idx.DAT)
-    path = idx.DAT.parent.parent / "MHF External tool 5.39d-0822"
-    translations = idx.chinese(path, data) if path.is_dir() else None
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="可用解压后的分目录整包进行外部核对，例如 --mods mods --expect-gu 21537 --expect-gu 24750")
+    parser.add_argument("--dat", type=Path, default=idx.DAT, help="PC 的 mhfdat.bin，默认读取仓库上级的 MHF/dat/")
+    parser.add_argument("--translation", type=Path, help="可选中文对照目录，含 ja、zh、ptr 三份子目录")
+    parser.add_argument("--refs", type=Path, help="可选的 Vita IDA decompiled.c 导出")
+    parser.add_argument("--mods", type=Path, help="可选的外部 mods 目录，按各模组 romfs/nativeNX/table/item/ 查找")
+    parser.add_argument("--expect-gu", type=int, action="append", help="指定外部道具编号，可重复，提供 --mods 时默认 21537")
+    args = parser.parse_args()
+    if args.expect_gu and not args.mods:
+        parser.error("--expect-gu 需要配合 --mods")
+    if args.mods and not args.mods.is_dir():
+        parser.error("--mods 必须指向存在的目录")
+    verify_providers(args.mods.resolve() if args.mods else None, args.expect_gu)
+    data = idx.load_dat(args.dat)
+    translations = idx.chinese(args.translation, data) if args.translation else None
     items = list(idx.rows(data, translations))
     idx.check(items)
     assert items[0]["gu"] == "" and items[0]["status"] == "空槽"
@@ -52,12 +81,14 @@ def main():
         else:
             raise AssertionError(f"accepted changed table at {at:#x}")
         changed[at] ^= 1
-    refs = idx.callers(idx.IDA)
-    assert ("81841CCA", "81742C8C") in refs[1546]
-    assert ("818412EE", "81742EF4") in refs[4360]
-    assert any("em110-supremacy-doragyurosu" in p for p in idx.providers(idx.HOME / "MHGURecomp/mods")[21313])
+    refs = None
+    if args.refs:
+        refs = idx.callers(args.refs)
+        assert ("81841CCA", "81742C8C") in refs[1546]
+        assert ("818412EE", "81742EF4") in refs[4360]
     print(f"PASS {len(items)} slots, table bounds, original names, variants, ID mapping, "
-          f"translations={bool(translations)}, {len(refs)} literal IDs and existing material")
+          f"4 Adam items, translations={bool(translations)}, "
+          f"literal IDs={len(refs) if refs is not None else 'skipped'}, external mods={bool(args.mods)}")
 
 
 if __name__ == "__main__":

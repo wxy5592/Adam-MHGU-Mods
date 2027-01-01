@@ -1,7 +1,18 @@
-//! Build GU 0x22 materials from static diffuse templates in a native MRL.
+//! Switch MRL v0x22 materials for model particles, skinned meshes and stages.
+mod particle;
+
 use crate::{arc::TEXTURE, binary::Fields};
 use anyhow::{Context, Result, ensure};
+pub use particle::{EffectCull, EffectMaterial, encode_effects};
 use std::collections::BTreeMap;
+
+const APP_SHADER_PACKAGE: u32 = 0xb2d3_4c60;
+const GLOBALS: u32 = 0x7b2c_216d;
+// AppShaderPackage.mfx uses a 20-bit name hash and a 12-bit descriptor
+// index. B458EC resolves these keys and relocates the two buffer offsets.
+fn shader(index: u32, name: &str) -> u32 {
+    (!crc32fast::hash(name.as_bytes()) << 12) | index
+}
 
 const ALBEDO: u32 = 0xcd06f371;
 const SPECULAR: u32 = 0x0ed1b385;

@@ -115,7 +115,7 @@ unsafe fn primary(shell: u32) -> Option<u32> {
     }
 }
 
-unsafe fn scatter(shell: u32) -> Option<usize> {
+pub(super) unsafe fn scatter(shell: u32) -> Option<usize> {
     unsafe {
         let setup = primary(shell)?;
         let id = get::<u8>(setup, 8);

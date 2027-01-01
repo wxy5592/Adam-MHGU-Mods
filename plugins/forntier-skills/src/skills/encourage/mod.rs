@@ -19,7 +19,6 @@ pub(super) const SECOND: Skill = Skill {
     effect_id: 414,
     children: &[212, 178, 8],
     // One lifecycle listener even when our own menu is off.
-    install: Some(install),
     events: Some(Subscription::new(
         &[
             Source::SendStats,
@@ -92,8 +91,6 @@ pub(crate) fn expire() {
         AGE.store(age + 1, Ordering::Relaxed);
         if age == 2 {
             REMOTE.store(0, Ordering::Relaxed);
-            #[cfg(skill_fx)]
-            hud::clear();
         }
     }
 }
@@ -161,67 +158,23 @@ unsafe fn transport(event: Event<'_>) {
                 HIGH.tick(roster.as_ref(), rank & 2 != 0);
                 refresh(roster.as_ref());
                 #[cfg(skill_fx)]
-                hud::update(rank, roster.as_ref());
+                if let Some(r) = &roster
+                    && local(r.local()) && hunter::is_alive(r.local())
+                {
+                    let remote = match REMOTE.load(Ordering::Relaxed) {
+                        413 => 1,
+                        414 | 517 => 2,
+                        _ => 0,
+                    };
+                    let visible = if remote > rank && crate::menu::show_peer(517) {
+                        remote
+                    } else {
+                        rank
+                    };
+                    super::hud::drum(visible);
+                }
             }
             _ => {}
         }
-    }
-}
-
-unsafe fn install() {
-    #[cfg(skill_fx)]
-    unsafe {
-        hud::bind()
-    };
-}
-
-#[cfg(skill_fx)]
-pub(crate) mod hud {
-    use super::*;
-    use core::sync::atomic::AtomicU32;
-    use mhgu_sdk::{combat::collision::scene_frames, service, sync::Shared};
-
-    static HUD: Shared<Option<&'static AtomicU32>> = Shared::new(None);
-    static CLOCK: Shared<f32> = Shared::new(0.);
-
-    pub(super) unsafe fn bind() {
-        let slot = unsafe { service::find(c"adam::DrumV1", u32::from_le_bytes(*b"DRM1")) };
-        HUD.with(|p| *p = slot);
-    }
-
-    pub(super) fn clear() {
-        if let Some(p) = HUD.with(|p| *p) {
-            p.store(0, Ordering::Relaxed);
-        }
-    }
-
-    pub(super) unsafe fn update(rank: u8, roster: Option<&Roster>) {
-        let Some(p) = HUD.with(|p| *p) else { return };
-        let remote = match REMOTE.load(Ordering::Relaxed) {
-            413 => 1,
-            414 | 517 => 2,
-            _ => 0,
-        };
-        let visible = if remote > rank && crate::menu::show_peer(517) {
-            remote
-        } else {
-            rank
-        };
-        let dt = scene_frames();
-        let tick = CLOCK.with(|t| {
-            *t = (*t + dt) % 81.;
-            *t as u32
-        });
-        let frame = match roster {
-            Some(r) if unsafe { local(r.local()) && hunter::is_alive(r.local()) } => {
-                match visible {
-                    0 => 0,
-                    1 => 1,
-                    _ => 2 + tick,
-                }
-            }
-            _ => 0,
-        };
-        p.store(frame, Ordering::Relaxed);
     }
 }

@@ -1,15 +1,20 @@
 # 极之型斩斧 F
 
-开发与专项回放 · [武器组件安装](../paired-weapons/README.md#安装)
+分目录版由 `Adam-1-边境武器配套` 提供 `switch_axe_extreme.nro`，本次发行文件的 SHA-256 前八位为 `9c67d901`。保留上游 `1-frontier-weapons`，让上述目录在它之后加载。
 
-可选联动从「主菜单 → Adam模组设置 → 武器风味强化 → 斩斧 F」进入。先装标准版 0-mhgu-sdk、Adam-0-SDK、武器公共组件，按需装武器日或武器纹章。极之型联动另需同版 Adam-1-边境武器配套，保留基础资源和武器包，确保配套控制器最后生效。
+[安装与升级](../../docs/adam.md) · [控制器源码](src/lib.rs) · [游戏内手册](src/manual.txt)
 
+可选联动从「主菜单 → Adam模组设置 → 武器风味强化 → 斩斧 F」进入。先装标准版 0-mhgu-sdk、Adam-0-SDK、武器公共组件，按需装武器日或武器纹章。
 
-[移植与回放](docs/implementation.md) · [故障排查](docs/implementation.md#故障排查) · [游戏内手册](src/manual.txt) · [构建与验证](#构建与验证) · [启用风格与持刀冲刺](../README.md#共用操作)
+[移植与回放](docs/implementation.md) · [故障排查](docs/implementation.md#故障排查) · [构建与验证](#构建与验证) · [启用风格与持刀冲刺](../README.md#共用操作)
 
-装备箱提供三个狩技槽。风格选择随 GU 保存写入 [SDK 角色存档](https://github.com/super-wzk/mhgu-mods/blob/main/plugins/mhgu-sdk-runtime/docs/equipment.md)。
+装备箱提供三个狩技槽。风格选择随 GU 保存写入 [SDK 角色存档](https://github.com/super-wzk/mhgu-mods/blob/0f76432b9c780df37a0de1ccea74eff04a1abcae/plugins/mhgu-sdk-runtime/docs/equipment.md)。
 
 光剑解锁后，有余量且剑刃展开时，瓶光跟随当前装备模型。斧与光剑的攻击、吸收防御、蓄力、放出和持刀冲刺使用 FZ 动作表。装备外观、怪物伤害结算和狩技沿用 GU。下表的帧数是动作片段里的帧号，瓶光的刷新周期按游戏时钟计算。
+
+四种持续瓶光跟随当前模型，叠光强度与同一时刻存活的光层数有关。见[光剑与斩将亮度](docs/implementation.md#光剑与斩将亮度)。
+
+斩斧 F 的自动光剑与光剑槽常满开关不随本版整包提供。下表按正常操作说明。
 
 ## 剑斧技·斩将
 
@@ -104,9 +109,11 @@
 
 ## 构建与验证
 
-[本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除追击和临时效果，保留形态及槽值。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
+斩将秘传沿用 AXF1 选择器 0 预读粒子库。战斗组件 v1.29.2 可在显示队友斩将前调用它。首个事件早于准备时，只提交异步请求，不等待素材。
 
-按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。在仓库根目录执行。
+[本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除追击和临时效果，保留形态及槽值。变更控制器后请使用匹配的运行时，运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
+
+按[构建说明](../../docs/build.md#本地输入和构建)准备环境和同版标准 SDK。在仓库根目录执行。
 
 ```sh
 python3 plugins/switch-axe-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
@@ -119,7 +126,6 @@ python3 plugins/switch-axe-extreme/tests/verify_lobby.py
 ## 刹那之守护【大】
 
 搭配 Adam-2-武器纹章和 Adam-1-战斗组件后，吸收防御起手时成功挡住怪物攻击可触发[刹那反击](../forntier-skills/src/skills/setsuna.md)。默认【大】，可在「专属强化」选关、小、中、大。只有【大】自带反击，无需完整技能插件。
-
 
 ## 要塞
 

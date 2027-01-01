@@ -1,52 +1,31 @@
 # Adam-MHGU-Mods
 
-**[Adam 玩家手册](docs/guide/README.md) · [安装与升级](docs/adam.md) · [组件兼容性](docs/guide/compatibility.md) · [更新记录](docs/guide/CHANGELOG.md) · [问题反馈](docs/guide/faq.md#反馈问题)**
+为 **MHGURecomp · GU 1.4** 提供边境武器、技能和按角色保存的玩法设置。当前分目录版支持 **10 种极之型武器**、**27 系边境技能**，并提供 **132 个武器节点**。
 
-适用于 **MHGURecomp · GU 1.4**。整合包包含 **8 个可选玩法模组和 4 个基础、配套组件**。你可以只装想用的功能，也可以在暂停菜单末页的「Adam模组设置」中按角色调整。扩展道具箱和装备组合沿用游戏原有入口。
+**[下载分目录整包](https://github.com/wxy5592/Adam-MHGU-Mods/releases/tag/adam-2026.12.27)**　·　[安装与升级](docs/adam.md)　·　[玩家手册](docs/guide/README.md)　·　[反馈问题](docs/guide/faq.md#反馈问题)
 
-## 玩法模组一览
+## 从这里开始
 
-所有玩法都需要 Forge、标准版 `0-mhgu-sdk` 和 `Adam-0-SDK`。下表只列额外依赖，点击模组名可查数值、操作和生效条件。
+1. 退出游戏，备份 `save` 和原有 `mods`。准备 Forge 和[上游标准全套](https://github.com/super-wzk/mhgu-mods/tree/0f76432b9c780df37a0de1ccea74eff04a1abcae)，保留 `1-frontier-weapons`。
+2. 在发行页下载 **Adam-MHGU-Mods-2026.12.27.zip**。将其中的 `mods` 合并到游戏根目录，按《推荐加载顺序.txt》核对现有目录。旧版用户请先看[升级步骤](docs/adam.md)。
+3. 在暂停菜单末页打开「Adam模组设置」。装备与道具仍从游戏中的工房、商店和道具箱进入。
 
-| 模组 | 功能与实际效果 | 额外依赖 |
-| --- | --- | --- |
-| [Adam-2-边境技能](docs/guide/skills/README.md) | 17 系技能可按角色选档，支持[复合技能互查](docs/guide/skills/组合.md)、[辿异强化](docs/guide/skills/强化.md)和队友特效设置。例如反射+3 配反射强化+1，成功防御后可触发动作值 68 的反击。 | 战斗组件 |
-| [Adam-2-武器纹章](docs/guide/sigils/README.md) | 17 种武器分别保存设置。可选 [9 项通用纹章](docs/guide/sigils/通用纹章.md)，另有 56 行专用设置。例如铳枪可切换炮型，轻弩可对能装填的指定弹种开启或取消速射。 | 武器公共组件。极之型专用效果另需边境武器配套，刹那另需战斗组件 |
-| [Adam-2-武器日](docs/guide/day.md) | 为 8 种极之型武器分别开启强化，不受日期限制。例如双刀普通鬼人化持续耗耐减半，斩斧 F 成功吸收怪物攻击时光剑槽回复翻倍。 | 武器公共组件、边境武器配套 |
-| [Adam-2-双刀双持](docs/guide/dual.md) | 在装备箱给左右手各选一件双刀。单手命中按该手计算，双手命中的物理与属性伤害分别取平均。另有独立的 50% 省斩开关，原生双刀也能用。 | 武器公共组件 |
-| [Adam-2-穿龙棍肉质反转](docs/guide/tonfa.md) | 短棍用最高与最低打击肉质之和减去命中部位原值。例如最高 65、最低 20 时，原值 20 的部位按 65 计算。长棍和属性伤害不变，另可开启 50% 省斩。 | 武器公共组件、穿龙棍及其基础资源 |
-| [Adam-2-扩展道具](docs/guide/items.md) | 道具箱每格可存 9999 件。商店新增战斗回归球、剧毒【黄】、回复药G2 和高级高速砥石，分别用于前往队友区域、降低耐力上限、回满体力和快速回满斩味。 | 无。升级前停用旧道具箱模组 |
-| [Adam-2-装备箱与装备组合](docs/guide/equipment.md) **测试版** | 第 40 套登记装备后自动出现第 6 页，第 41 套起按角色单独保存。只扩展猎人装备组合页数，装备库存容量不变。 | 无。使用前请[备份存档](docs/guide/saves.md) |
-| [Adam-2-游戏平衡调整](docs/guide/balance.md) | 给本人面板物攻设置固定上限，或按武器原始物攻浮动。例如基础物攻 300、浮动 +20% 时上限为 360，低于上限的物攻保持原值。 | 无 |
+## 这版有哪些内容
 
-## 多个组件共同提供的玩法
+| 玩法 | 内容与查询入口 |
+| --- | --- |
+| [武器与派生](WEAPONS.md) | 较上游净增 54 个磁斩锤、57 个穿龙棍、1 个斩斧节点。另有 16 个名剑改编节点及 4 个上游基础节点。可按名称查询生产、派生与满级面板。 |
+| [极之型](plugins/README.md#武器) | 大剑、太刀、片手剑、双刀、铳枪、斩斧 F、磁斩锤、穿龙棍、轻弩、大锤。 |
+| [边境技能](docs/guide/skills/README.md) | 27 系共 48 个基础档，含[复合技能查询](docs/guide/skills/组合.md)、[辿异强化](docs/guide/skills/强化.md)和队友特效设置。 |
+| [武器强化](docs/guide/sigils/README.md) | 9 项通用纹章、58 行专用设置、[武器日](docs/guide/day.md)、[14 系秘传](docs/guide/hiden/README.md)和[刹那之守护](docs/guide/sigils/刹那之守护.md)。 |
+| [双刀双持](docs/guide/dual.md)和[穿龙棍肉质反转](docs/guide/tonfa.md) | 左右手分别选装双刀，短棍按反转后的打击肉质结算。两类武器各有独立省斩开关。 |
+| [扩展道具](docs/guide/items.md)和[装备管理](docs/guide/equipment.md) | 4 件商店道具、扩容道具箱和装备箱、120 套猎人装备组合。 |
+| [物攻上限](docs/guide/balance.md) | 可以按固定数值或武器基础物攻的百分比调整。 |
 
-以下两项都在「Adam模组设置 → 武器风味强化 → 对应武器」中调整，无需寻找同名独立包。
+[32 项完整发布清单](RELEASE-CONTENTS.md) · [兼容性](docs/guide/compatibility.md) · [更新记录](CHANGELOG.md) · [已知限制](docs/guide/issues.md)
 
-| 玩法 | 效果 | 所需 Adam 组件（另加 Adam SDK） |
-| --- | --- | --- |
-| [武器秘传](docs/guide/hiden/README.md) | 14 类武器各有四档，按当前装备生效。例如双龙在鬼人化中每个有效刀身命中段回复 2 点耐力，穿凰将双槽扩至六格。**未熟档会把物攻降至 80%。** | 战斗组件、边境技能、武器公共组件、边境武器配套。无需武器日或纹章 |
-| [刹那之守护](docs/guide/sigils/刹那之守护.md) | 11 种武器可选小、中、大三档。及时防御可免除普通格挡的后退、削血和防御消耗。只有【大】自带反击，与[反射+4](docs/guide/skills/反射.md)同时触发时只反击一次，动作值 92。 | 武器公共组件、武器纹章、战斗组件。单用刹那无需边境技能 |
+## 源码与致谢
 
-## 基础与配套组件
+本项目基于 [super-wzk/mhgu-mods](https://github.com/super-wzk/mhgu-mods)。感谢上游项目和各位贡献者。详见[致谢与来源](CREDITS.md)和[上游许可](LICENSE.upstream)。
 
-| 组件 | 提供的功能 | 什么时候需要 |
-| --- | --- | --- |
-| [Adam-0-SDK](plugins/adam-sdk-runtime/README.md) | 提供「Adam模组设置」、角色配置和面板计算接口。单独安装时没有可编辑的设置页。 | 所有 Adam 模组 |
-| [Adam-1-战斗组件](plugins/forntier-skills/combat.md) | 处理技能触发、防御、反击和共用特效音效。单独启用不会出现技能列表。 | 边境技能、武器秘传、刹那之守护 |
-| [Adam-1-武器公共组件](plugins/paired-weapons/README.md) | 提供「武器风味强化」菜单，按武器管理设置，处理双刀配对等共用逻辑。 | 双持、短棍反转、武器日、纹章、秘传 |
-| [Adam-1-边境武器配套](plugins/README.md#武器) | 适配大剑、太刀、片手剑、双刀、铳枪、斩斧 F、磁斩锤、穿龙棍的极之型控制器，含部分配套资源。 | 武器日、极之型专用效果及完整秘传。需要上游基础资源与武器包 |
-
-## 安装前请确认
-
-1. 退出游戏并[备份整个存档](docs/guide/saves.md)。旧版用户请先核对[新旧目录对应表](docs/adam.md#按需安装)，把旧包和备份移出 `mods`。
-2. 准备 Forge 和标准版 `0-mhgu-sdk`。安装全套时还需上游的 `0-frontier-resources` 与 `1-frontier-weapons`。
-3. Adam 目录按 **0 → 1 → 2** 排列。`Adam-1-边境武器配套` 必须排在上游武器包和其他同名控制器之后。详见[加载顺序](docs/adam.md#加载顺序)与[已知限制](docs/guide/issues.md)。
-
-## 使用与开发
-
-- **玩家**　请使用整合包或对应的独立安装包。源码目录不能直接放入游戏的 `mods`。
-- **开发者**　[构建准备](docs/build.md) · [插件目录](plugins/README.md) · [开发文档](docs/README.md) · [百科生成与校验](tools/adam_guide/README.md)
-- **反馈**　先看[常见问题](docs/guide/faq.md)，再按[反馈模板](.github/ISSUE_TEMPLATE/bug_report.md)提供版本和复现条件。
-
-本项目基于 [super-wzk/mhgu-mods](https://github.com/super-wzk/mhgu-mods)，包含 Adam 组件、八种配套武器控制器、编译所需的共用库、转换工具和相关测试。源码不包含游戏数据、玩家存档、标准 SDK 运行时成品或安装包。[致谢与来源](CREDITS.md)
+源码归档供开发使用。编译部分插件需要从本地游戏数据生成资源，输入文件不随源码提供。参见[构建与检查](docs/build.md)、[插件索引](plugins/README.md)和[开发文档](docs/README.md)。

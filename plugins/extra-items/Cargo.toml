@@ -1,6 +1,6 @@
 [package]
 name = "extra-items"
-version = "1.6.0"
+version = "1.7.0"
 edition = "2024"
 publish = false
 
@@ -9,6 +9,6 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
-mhgu-forge = { version = "1.5.0", features = ["imgui"] }
+mhgu-forge = "1.5.0"
 mhgu-sdk = { path = "../../crates/mhgu-sdk" }
 adam-sdk = { path = "../../crates/adam-sdk" }

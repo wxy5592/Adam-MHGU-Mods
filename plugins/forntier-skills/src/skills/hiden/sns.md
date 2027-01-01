@@ -16,7 +16,7 @@
 
 ## 回放
 
-在独立仓库根使用同批战斗组件、边境技能、武器公共组件与配套控制器，运行[专项回放](../../../tests/verify_hiden_sns.py)。
+在仓库根使用同批战斗组件、边境技能、武器公共组件与配套控制器，运行[专项回放](../../../tests/verify_hiden_sns.py)。
 
 ~~~powershell
 & $python -B -X utf8 plugins/forntier-skills/tests/verify_hiden_sns.py $sdk ../mhfz主文件.elf ../MHF/dat/mhfdat.bin

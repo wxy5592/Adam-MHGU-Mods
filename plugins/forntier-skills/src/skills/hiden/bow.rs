@@ -6,7 +6,7 @@ pub(super) const SOURCES: &[Source] = &[
     Source::CollisionEnd,
 ];
 
-pub(super) const FULL: &[Source] = &[Source::BowCharge, Source::BowCoating];
+pub(super) const FULL: &[Source] = &[Source::BowCharge, Source::BowSnapshot, Source::BowCoating];
 
 pub(super) fn changed() {}
 

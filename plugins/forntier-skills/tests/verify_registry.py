@@ -19,7 +19,14 @@ def register(root, modules, nodes=(), rows=(), extra=""):
     code = (replay.ROOT / "src/skills/mod.rs").read_text(encoding="utf8")
     start = code.index("// Skill registry")
     end = code.index("const fn ordered", start)
-    registry = "mod buildup;\nmod setsuna;\npub(crate) mod moushin;\npub(crate) mod katsu;\n" + "".join(f"mod {module};\n" for module in modules) + extra
+    # Keep the real module declarations for dependencies of shared handlers
+    # (e.g. lion::adjusted_element). Only the fixture's E nodes are registered.
+    registry = "".join(line for line in code[start:end].splitlines(keepends=True)
+                       if line.startswith(("mod ", "pub(crate) mod ")))
+    for module in modules:
+        if f"mod {module};" not in registry:
+            registry += f"mod {module};\n"
+    registry += extra
     skills = [f"{module}::SKILL" for module in modules] + list(nodes)
     menu_rows = [f"{module}::MENU" for module in modules] + list(rows)
     states = "batsunou::STATES" if "batsunou" in modules else "&[]"
@@ -227,13 +234,11 @@ def skill_fixture(root, plugin, parent, singles, sites):
     nodes = [path for _, _, path in reversed(singles)]
     extra = "use components::*;\n"
     if parent == "futai":
-        extra += "mod kenshin;\n"
         nodes.append("Skill { system_id: 400, effect_id: 635, children: &[501,180], "
                      "events: None, changed: None, install: None }")
         rows.append('MenuEntry { effect_id: 635, bit: 48, name: c"outer", help: c"test", '
                     'sections: sections!("a", "b", "c") }')
     if parent == "batsunou":
-        extra += "mod zetsurin;\n"
         nodes.extend(["RUNNER", "CONSTITUTION_2"])
         rows.append('MenuEntry { effect_id: RUNNER.effect_id, bit: 50, name: c"run", '
                     'help: c"test", sections: sections!("a", "b", "c") }')
@@ -649,7 +654,7 @@ def verify_thunder(root,plugin):
         install: None, changed: None, events: None },""")
     for i, effect in enumerate((370, 457, 635, 40, 41, 636)):
         code = code.replace("    thunder::MENU,", "    thunder::MENU,\n" +
-            f'    MenuEntry {{ effect_id: {effect}, bit: {32+i}, name: c"x{effect}", '
+            f'    MenuEntry {{ effect_id: {effect}, bit: {80+i}, name: c"x{effect}", '
             'help: c"test", sections: sections!("a", "b", "c") },')
     (root / "src/skills/mod.rs").write_text(code, encoding="utf8")
     subprocess.run([sys.executable,"-X","utf8","package.py","--no-fx"],cwd=root,check=True)
@@ -719,7 +724,9 @@ def verify_thunder(root,plugin):
 if __name__ == "__main__":
     target = replay.ROOT / "target"
     target.mkdir(exist_ok=True)
-    with TemporaryDirectory(dir=target) as tmp:
+    with TemporaryDirectory(dir=target) as tmp, patch.multiple(
+        replay, BUILD=Path(tmp), REGISTRATION=Path(tmp) / replay.REGISTRATION.relative_to(replay.ROOT)
+    ):
         root = Path(tmp)
         build_fixture(root)
         plugin = root / replay.PLUGIN.relative_to(replay.ROOT)

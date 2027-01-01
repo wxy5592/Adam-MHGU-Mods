@@ -132,6 +132,13 @@ def verify(sdk):
     evade(116)
     assert attack(g) == 141
     assert change(16, 0) and attack(g) == 115 and g.boosts[-1] == 0
+    from verify_levels import select
+    assert change(16, 4)
+    select(g, "巧击", "开")
+    g.fx.clear()
+    evade(116)
+    assert g.fx == [(a, 40)], g.fx
+    print("E530 with E502: local cue 41 suppressed")
     print("E530 refill, 30/60 Hz, refresh, 900 ticks, disabled and peer-only 42 passed")
 
 

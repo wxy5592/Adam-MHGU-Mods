@@ -24,6 +24,7 @@ const DORMANT: u8 = 0;
 const WAITING: u8 = 1;
 const JEWEL: u8 = 2;
 const FULL: u8 = 3;
+const PENDING: u8 = 4;
 const ID: u32 = u32::from_le_bytes(*b"ACB1");
 static MODE: AtomicU8 = AtomicU8::new(DORMANT);
 
@@ -33,13 +34,22 @@ fn jewel_only() -> bool {
 
 extern "C" fn activate_skills() {
     if MODE
-        .compare_exchange(WAITING, FULL, Ordering::AcqRel, Ordering::Acquire)
+        .compare_exchange(WAITING, PENDING, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
     {
-        unsafe {
-            menu::install();
-            skills::install();
-        }
+        unsafe { menu::install() };
+        // The scene queue drains after the SDK publishes the damage services.
+        // Never mistake content-first initialization for an older SDK.
+        mhgu_sdk::scene::when_ready(install_full);
+    }
+}
+
+extern "C" fn install_full() {
+    if MODE
+        .compare_exchange(PENDING, FULL, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        unsafe { skills::install() };
     }
 }
 
@@ -62,8 +72,22 @@ extern "C" fn register() {
 // mode no FSK1 is read, and only the shared guard pipeline may subscribe.
 #[unsafe(no_mangle)]
 pub extern "C" fn forge_onUpdate() {
+    // All resident NROs have initialized. Older providers may lack SceneV1.
+    if MODE.load(Ordering::Acquire) == PENDING {
+        install_full();
+    }
+    if MODE.load(Ordering::Acquire) == FULL {
+        skills::finish_queries();
+    }
+    #[cfg(skill_fx)]
+    if matches!(MODE.load(Ordering::Acquire), FULL | JEWEL) {
+        unsafe { skills::preload::update() };
+    }
     if MODE.load(Ordering::Acquire) == FULL {
         skills::encourage::expire();
+        #[cfg(skill_fx)]
+        skills::hud::expire();
+        skills::observe_quest();
         skills::hiden::observe();
     }
     if MODE.load(Ordering::Acquire) != WAITING {
@@ -85,9 +109,13 @@ pub extern "C" fn forge_onUpdate() {
                 Ordering::Acquire,
             )
             .is_ok()
-            && enabled
         {
-            skills::install();
+            if enabled {
+                skills::install();
+            }
+            if flavor::hammer::Snapshot::available() {
+                skills::hammer_contact();
+            }
         }
     }
 }

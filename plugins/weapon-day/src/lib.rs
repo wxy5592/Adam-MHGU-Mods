@@ -2,7 +2,7 @@
 use mhfz_sdk::flavor::{component, *};
 
 extern "C" fn default_value(id: u32) -> i32 {
-    if matches!(id, AXE_DAY | BLADE_DAY..=MAGNET_DAY) {
+    if matches!(id, AXE_DAY | BLADE_DAY..=MAGNET_DAY | LBG_DAY | HAMMER_DAY) {
         0
     } else {
         -1

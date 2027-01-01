@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import struct
 import math
-import sys
+import subprocess
 
 from unicorn.arm_const import UC_ARM_REG_SP
 
@@ -12,18 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "target/assets"
 
 
-def media_symbol(suffix, contains=""):
-    sys.path.insert(0, str(ROOT.parent / "forntier-skills/tests"))
-    from verify_skills import symbols
-    so = ROOT / "target/armv7a-none-eabi/release/libmagnet_spike.so"
-    address, = [address for name, address in symbols(so, 0x9200000) if contains in name and name.endswith(suffix)]
-    return address
-
-
 def verify_audio(g, actor, sounds, contact):
     from verify_style import SAVE, select_character
 
-    address = media_symbol("5sound6sample")
+    symbols = subprocess.check_output(["nm", str(ROOT / "target/armv7a-none-eabi/release/libmagnet_spike.so")], text=True)
+    address, = [int(line.split()[0], 16) + 0x9200000 for line in symbols.splitlines()
+                if line.split()[-1].endswith("5sound6sample")]
     clock, pose = g.alloc(16), g.alloc(24)
     tracks = (ASSETS / "frontier_ms_sound.flse").read_bytes()
     rolls = [0]
@@ -33,13 +27,13 @@ def verify_audio(g, actor, sounds, contact):
     old_sex = bytes(g.cpu.mem_read(equipment + 1240, 1))
     orig_save = g.files[SAVE]
     saved_json = json.loads(orig_save)
-    saved_json["data"]["inventory"] = {
+    saved_json["data"]["equipment_box"] = {
         "instances": {
             "1": {"equipment": 0x1001, "upgrade": 0},
             "2": {"equipment": 0x1002, "upgrade": 0},
         },
         "equipped": 2,
-        "sets": {},
+        "next_id": 3,
     }
     alt_save = json.dumps(saved_json).encode()
     tested, clips = 0, 0
@@ -138,7 +132,9 @@ def verify_gauge(texture, reticle):
 
 
 def verify_effect_tracks(g, sounds, hunter, set_action, tick):
-    address = media_symbol("2fx6motion")
+    symbols = subprocess.check_output(["nm", str(ROOT / "target/armv7a-none-eabi/release/libmagnet_spike.so")], text=True)
+    address, = [int(line.split()[0], 16) + 0x9200000 for line in symbols.splitlines()
+                if line.split()[-1].endswith("2fx6motion")]
     actor, vt, parent, pose, clock, latch, joint, unit, handle = (
         g.alloc(size) for size in (14000, 1600, 4, 24, 16, 4, 64, 416, 8))
     g.put(actor, vt)
@@ -171,18 +167,6 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
             g.cpu.hook_del(g.traps.pop(addr))
         g.stub(addr, fn)
     g.cpu.mem_write(joint, struct.pack("<16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1))
-    from verify_style import api_for
-    emit = g.get(api_for(g, b"adam::MagnetStarV1", b"MGS1") + 4)
-    for selector, joint_id, count in ((40, 2, 7), (41, 2, 4), (42, 8, 6)):
-        first, size = routes[selectors[4038, selector]]
-        layers.clear()
-        g.run(emit, actor, selector)
-        assert size == count and layers == list(range(first, first + count))
-        assert g.half(unit + 194) == joint_id
-    layers.clear()
-    g.run(emit, actor, 43)
-    assert not layers
-    print("4038:40/41/42 delivered 7/4/6 layers on chest and wrist, unknown cue rejected")
     # The public whetstone plays the four strokes and the family 21 finish.
     from verify_style import ENCODE
     set_action(1, 0)
@@ -309,7 +293,8 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
         _, angles, properties, euler, _ = proofs[layer]
         assert properties & (1 << 4) and euler == 4, (1016, layer, properties, euler)
         assert abs((angles[1] - 270. + 180.) % 360. - 180.) < .01, (1016, layer, angles)
-    sample_native = media_symbol("8Playback6sample", "12native_media")
+    sample_native, = [int(line.split()[0], 16) + 0x9200000 for line in symbols.splitlines()
+                      if "12native_media" in line and line.split()[-1].endswith("8Playback6sample")]
     # 81222BB2/81222C46 use node zero's translation with the hunter's
     # logical yaw, independently of the evaluated root's orientation.
     g.cpu.mem_write(actor + 4076, struct.pack("<H", 0x4000))

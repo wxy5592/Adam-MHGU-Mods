@@ -1,0 +1,53 @@
+{
+  "weapon": 17,
+  "archive": "arc\\adam\\zin_tf",
+  "equipments": [
+    {
+      "id": 4355,
+      "name": "双战棍",
+      "details": "用矿石和虫材打造的双腕武器。强化至 Lv.2 后可派生为王牙棍【雷公】。",
+      "model": "weapon\\adam\\zin_tf\\wh656",
+      "offhand_model": "weapon\\adam\\zin_tf\\wh656_off",
+      "rarity": 3,
+      "price": 1440,
+      "price_change_level": 3,
+      "limit_level": 2,
+      "forge_recipe": { "materials": [[325, 5], [318, 10], [319, 8], [385, 8]] },
+      "derivations": [
+        { "level": 2, "target": 4356, "recipe": { "materials": [[1244, 1], [1247, 2], [1238, 4]] } }
+      ],
+      "levels": [
+        { "attack": 140, "sharpness_type": 74, "sharpness_level": 2, "slots": 0, "upgrade_recipe": { "materials": [[328, 4], [391, 3], [319, 5]] } },
+        { "attack": 150, "sharpness_type": 22, "sharpness_level": 2, "slots": 0, "upgrade_recipe": { "materials": [[329, 4], [1055, 2], [320, 3]] } },
+        { "attack": 170, "sharpness_type": 72, "sharpness_level": 4, "slots": 0, "upgrade_recipe": { "materials": [[334, 4], [395, 4], [1282, 2], [1051, 4]] } },
+        { "attack": 220, "sharpness_type": 22, "sharpness_level": 4, "slots": 0, "upgrade_recipe": { "materials": [[1774, 1], [396, 4], [319, 20], [385, 20]] } },
+        { "attack": 250, "sharpness_type": 75, "sharpness_level": 6, "slots": 0, "upgrade_recipe": { "materials": [[330, 4], [401, 2], [329, 6]] } },
+        { "attack": 280, "sharpness_type": 102, "sharpness_level": 6, "slots": 0, "upgrade_recipe": { "materials": [[1775, 1], [390, 4], [1283, 2], [1052, 2]] } },
+        { "attack": 370, "sharpness_type": 21, "sharpness_level": 6, "slots": 0 }
+      ]
+    },
+    {
+      "id": 4356,
+      "name": "王牙棍【雷公】",
+      "details": "以雷狼龙的角与爪锻成的穿龙棍。右棍带雷，左棍可积蓄麻痹。",
+      "model": "weapon\\adam\\zin_tf\\wi529",
+      "offhand_model": "weapon\\adam\\zin_tf\\wi529_off",
+      "rarity": 3,
+      "price": 3200,
+      "price_change_level": 3,
+      "limit_level": 3,
+      "element": 3,
+      "element2": 7,
+      "effects":[{"template":"frontier_tf:dual_element","params":{}}],
+      "levels": [
+        { "attack": 125, "element_value": 20, "element_value2": 6, "sharpness_type": 14, "sharpness_level": 4, "slots": 1, "upgrade_recipe": { "materials": [[1241, 3], [1252, 2]] } },
+        { "attack": 135, "element_value": 22, "element_value2": 7, "sharpness_type": 64, "sharpness_level": 6, "slots": 1, "upgrade_recipe": { "materials": [[1245, 2], [1248, 4], [1242, 2], [1255, 1]] } },
+        { "attack": 185, "element_value": 23, "element_value2": 8, "sharpness_type": 62, "sharpness_level": 6, "slots": 1, "upgrade_recipe": { "materials": [[1258, 3], [1256, 1], [1239, 4]] } },
+        { "attack": 205, "element_value": 24, "element_value2": 9, "sharpness_type": 7, "sharpness_level": 8, "slots": 1, "upgrade_recipe": { "materials": [[1246, 2], [1249, 3], [1243, 2], [1240, 2]] } },
+        { "attack": 260, "element_value": 26, "element_value2": 10, "sharpness_type": 80, "sharpness_level": 10, "slots": 1, "upgrade_recipe": { "materials": [[1490, 3], [1254, 2], [1246, 2]] } },
+        { "attack": 270, "element_value": 27, "element_value2": 11, "sharpness_type": 98, "sharpness_level": 10, "slots": 1, "upgrade_recipe": { "materials": [[1259, 3], [1257, 1], [1249, 4]] } },
+        { "attack": 310, "element_value": 28, "element_value2": 12, "sharpness_type": 67, "sharpness_level": 10, "slots": 2 }
+      ]
+    }
+  ]
+}

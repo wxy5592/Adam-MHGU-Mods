@@ -43,7 +43,7 @@ def build(root):
         shutil.copyfile(replay.ROOT/name,root/name)
     routes = Path("target/skills-fx")
     (root/routes).mkdir(parents=True)
-    for name in ("garou.bin","reflect.bin","routes.bin","thunder.bin","moushin.bin","katsu.bin","hiden.bin"):
+    for name in ("gap.bin","ammo_save.bin","vampire.bin","adapt.bin","garou.bin","reflect.bin","routes.bin","thunder.bin","moushin.bin","katsu.bin","hiden.bin","kougeki.bin","kouryu.bin","makunashi.bin","shifuku.bin"):
         shutil.copyfile(replay.ROOT/routes/name,root/routes/name)
     toml=(replay.ROOT/"Cargo.toml").read_text(encoding="utf8")
     (root/"Cargo.toml").write_text(toml.replace("../../crates/","../../../../crates/"),encoding="utf8")
@@ -95,5 +95,5 @@ if __name__=="__main__":
     with TemporaryDirectory(dir=replay.ROOT/"target") as folder:
         root=Path(folder)
         build(root)
-        with patch.multiple(replay,ROOT=root,PLUGIN=root/"frontier_skills.nro"):
+        with patch.multiple(replay,ROOT=root,BUILD=root,PLUGIN=root/"frontier_skills.nro"):
             verify(sdk)

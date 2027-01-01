@@ -43,7 +43,7 @@ def main():
     keys = set()
     changed = []
     found = 0
-    query = (args.query or "").strip().upper()
+    query = (args.query or "").strip().upper().replace("慕无", "幕无")
     if re.fullmatch(r"0X[\dA-F]+|\d+", query):
         query = f"E{int(query, 16 if query.startswith('0X') else 10):03d}"
     for i, line in enumerate(lines):

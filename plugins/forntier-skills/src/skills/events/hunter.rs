@@ -6,7 +6,6 @@ use core::ffi::c_void;
 pub(super) static mut HURT: *const c_void = core::ptr::null();
 pub(super) static mut PASS: *const c_void = core::ptr::null();
 pub(super) static mut SPIRIT_THRESHOLD: *const c_void = core::ptr::null();
-pub(super) static mut SPIRIT_CHANGE: *const c_void = core::ptr::null();
 pub(super) static mut LANCE_STEP: *const c_void = core::ptr::null();
 
 // GU w12 first performance and encore use the same countdown. The actor's
@@ -77,15 +76,45 @@ pub(super) unsafe extern "C" fn spirit_threshold(actor: u32, value: i32) -> u32 
     }
 }
 
-pub(super) unsafe extern "C" fn spirit_change(actor: u32, delta: i32, mode: i32) -> u32 {
+// 2A30A8: native push {r4-r6,lr} is still on the stack, r4 is the
+// hunter and r0 is the +5060 equipment offset. Replay mov r5,r1 and
+// mov r6,r4 with the adjusted cost. The native epilogue owns the pop.
+core::arch::global_asm!(
+    r#"
+    .syntax unified
+    .arm
+    .text
+    .align 2
+    .global skills_spirit_change
+    .hidden skills_spirit_change
+    .hidden skills_spirit_cost
+skills_spirit_change:
+    cmn r2, #1
+    bne 3f
+    cmp r1, #0
+    bge 3f
+    push {r0-r3,ip,lr}
+    mov r0, r4
+    bl skills_spirit_cost
+    str r0, [sp, #4]
+    pop {r0-r3,ip,lr}
+3:  ldr ip, 2f
+1:  ldr pc, [pc,ip]
+2:  .word skills_spirit_resume - (1b + 8)
+    .pushsection .data
+    .align 2
+    .global skills_spirit_resume
+    .hidden skills_spirit_resume
+skills_spirit_resume: .word 0
+    .popsection
+"#,
+    options(raw)
+);
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn skills_spirit_cost(actor: u32, delta: i32) -> i32 {
     unsafe {
-        let original: unsafe extern "C" fn(u32, i32, i32) -> u32 = core::mem::transmute(SPIRIT_CHANGE);
-        let delta = if delta < 0 && mode == -1 {
-            spirit(actor, delta, Source::SpiritLoss)
-        } else {
-            delta
-        };
-        original(actor, delta, mode)
+        spirit(actor, delta, Source::SpiritLoss)
     }
 }
 
@@ -141,6 +170,8 @@ pub(super) unsafe extern "C" fn hurt(actor: u32, damage: i32, out: u32) -> u32 {
             }
         }
         let saved = deadly_poison.granted().then(|| poison.replace(0));
+        let life = (actor + 5078) as *const i16;
+        let before = life.read();
         let result = original(actor, damage, out);
         if let Some(value) = saved
             && poison.read() == 0
@@ -156,6 +187,7 @@ pub(super) unsafe extern "C" fn hurt(actor: u32, damage: i32, out: u32) -> u32 {
         }
         let protected = protection.granted();
         emit(Event::DamageSettled {
+            lost_hp: life.read() < before,
             actor,
             kind,
             protected,
@@ -190,6 +222,23 @@ skills_stamina:
     .global skills_stamina_resume
     .hidden skills_stamina_resume
 skills_stamina_resume: .word 0
+    .popsection
+    .global skills_stamina_hud
+    .hidden skills_stamina_hud
+    .hidden skills_hud_dash
+skills_stamina_hud:
+    cmp r0,#0
+    bne 3f
+    mov r0,r5
+    bl skills_hud_dash
+3:  ldr ip,2f
+1:  ldr pc,[pc,ip]
+2:  .word skills_stamina_hud_resume - (1b + 8)
+    .pushsection .data
+    .align 2
+    .global skills_stamina_hud_resume
+    .hidden skills_stamina_hud_resume
+skills_stamina_hud_resume: .word 0
     .popsection
     .global skills_slash
     .hidden skills_slash
@@ -310,6 +359,62 @@ unsafe extern "C" fn skills_stamina_amount(actor: u32, mode: u32, amount: u32, l
     amount
 }
 
+// 62DF30 follows a BL. Only r0 is live among caller-saved registers.
+// r5 holds the hunter, r8 the current stamina pointer. GU saved LR on entry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn skills_hud_dash(actor: u32) -> u32 {
+    // Vita 8177930A gives the low-stamina warning priority at <= 25.
+    if actor == 0 || unsafe { *((actor + 5088) as *const f32) } <= 150. {
+        return 0;
+    }
+    let dash = Protection::default();
+    unsafe { emit(Event::StaminaHud { actor, dash: &dash }) };
+    dash.granted() as u32
+}
+
+pub(super) static mut STAMINA_CAP: *const c_void = core::ptr::null();
+pub(super) static mut HUNGER: *const c_void = core::ptr::null();
+
+unsafe fn protect_stamina_cap(actor: u32, source: Source) -> bool {
+    use mhgu_sdk::weapon::style::hunter;
+    unsafe {
+        if actor == 0
+            || hunter::local() != Some(actor)
+            || *((actor + 5068) as *const u8) & 13 != 1
+            || !hunter::is_alive(actor)
+            || !hunter::is_quest(actor)
+        {
+            return false;
+        }
+        // Native Dash and its melody work independently of the E516 switch.
+        if *((actor + 10500) as *const f32) > 0. || *((actor + 10768) as *const f32) > 0. {
+            return true;
+        }
+        let waive = Protection::default();
+        emit(Event::StaminaCapLoss { actor, source, waive: &waive });
+        waive.granted()
+    }
+}
+
+pub(super) unsafe extern "C" fn stamina_cap(actor: u32, delta: i32) -> u32 {
+    unsafe {
+        let original: unsafe extern "C" fn(u32, i32) -> u32 = core::mem::transmute(STAMINA_CAP);
+        let protected = delta < 0 && protect_stamina_cap(actor, Source::StaminaCap);
+        original(actor, if protected { 0 } else { delta })
+    }
+}
+
+pub(super) unsafe extern "C" fn hunger(actor: u32) -> u32 {
+    unsafe {
+        // Like GU Dash, pause the countdown as well as the inline -150.
+        if protect_stamina_cap(actor, Source::Hunger) {
+            return 0;
+        }
+        let original: unsafe extern "C" fn(u32) -> u32 = core::mem::transmute(HUNGER);
+        original(actor)
+    }
+}
+
 pub(super) static mut THRESHOLD: *const c_void = core::ptr::null();
 
 // 2E9D54 evaluates the copied rPlBaseCmd at sp+DC. Conditions 1, 61,
@@ -361,7 +466,7 @@ unsafe fn runner_at_cap(actor: u32) -> bool {
         || unsafe { mhgu_sdk::weapon::style::hunter::has_food_skill(actor, 4) }
 }
 
-// skills_resistance saves these registers only for the 156 query. The
+// skills_resistance saves these registers for 156 and projectile queries. The
 // enclosing GU / style routine restores its own caller's callee-saved set.
 #[repr(C)]
 struct EvadeFrame {
@@ -552,7 +657,36 @@ unsafe extern "C" fn skills_rank_lookup(
 unsafe extern "C" fn skills_lookup(actor: u32, skill: u32, lr: u32, frame: *mut EvadeFrame) -> u32 {
     let original: unsafe extern "C" fn(u32, u32) -> u32 =
         unsafe { core::mem::transmute(RESISTANCE) };
-    if matches!((skill, lr.wrapping_sub(forge::mem::text_addr())),
+    let caller = lr.wrapping_sub(forge::mem::text_addr());
+    if matches!((skill, caller),
+        (16, 0x2a6bdc) | (17, 0x2a56a8)
+        | (178, 0x1947d0 | 0x45fea0 | 0x46034c | 0x460b80 | 0x467d54)
+        | (305, 0x45feb4 | 0x460360 | 0x460b94 | 0x467d68)
+        | (295, 0x45fec8 | 0x460374 | 0x460ba8 | 0x467d7c)
+        | (175, 0x462e8c | 0x466d68 | 0x466ddc | 0x46fefc | 0x476454 | 0x11e0230)
+        | (176, 0x46fedc | 0x476434 | 0x11e020c)
+        | (287, 0x46ff10 | 0x476468)
+        | (63, 0x46ff7c))
+    {
+        // r4 is a projectile in these callers only. Neither GU's
+        // crafting menu nor its phial path receives an object.
+        let object = if matches!(caller, 0x45fea0 | 0x46034c | 0x460b80 | 0x467d54 |
+            0x46fedc | 0x46fefc | 0x46ff10) {
+            unsafe { (*frame).r4 }
+        } else { 0 };
+        let result = core::cell::Cell::new(None);
+        unsafe { emit(Event::HunterRule { actor, skill, caller, object, result: &result }) };
+        if let Some(value) = result.get() {
+            return value;
+        }
+    }
+    // GU 11B0B04 and both CB reload motions. Imported gunlance code
+    // reaches this same service from outside the GU text segment.
+    let imported = caller >= 0x13f1dec;
+    if (skill == 137 && (imported || matches!(caller,
+        0x11b0b44 | 0x11d6e9c | 0x11d7054 | 0x11dcb84 | 0x11dcbb8)))
+        || (imported && matches!(skill, 102..=104))
+        || matches!((skill, lr.wrapping_sub(forge::mem::text_addr())),
         (7, 0x2f42ec) | (174, 0x2d92ec | 0x11c9ae0 | 0x11ca26c))
     {
         let grant = Protection::default();
@@ -718,6 +852,34 @@ unsafe extern "C" fn skills_lookup(actor: u32, skill: u32, lr: u32, frame: *mut 
                 focus: &focus,
             })
         };
+        // Bow only. GU has already applied its equipment group and is about
+        // to check its Focus group. Let both vanilla branches run as usual.
+        if skill == 152 && matches!(caller, 0x11b8938 | 0x11b76d0) && !frame.is_null() {
+            let shorten = Protection::default();
+            unsafe { emit(Event::BowChargeTime { actor, shorten: &shorten }) };
+            if shorten.granted() {
+                let native = if focus.granted() { 1 } else { unsafe { original(actor, 152) } };
+                let has_focus = native != 0 || [266, 284, 293].into_iter()
+                    .any(|id| unsafe { original(actor, id) != 0 });
+                let both = has_focus && unsafe {
+                    let vt = *(actor as *const u32);
+                    let addr = *((vt + 440) as *const u32);
+                    let flag: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
+                        core::mem::transmute(addr);
+                    flag(actor, addr, 0x4000, 0) == 1
+                };
+                if !both {
+                    let saved = unsafe { &mut *frame };
+                    if caller == 0x11b8938 {
+                        saved.r5 += saved.r5 / 4;
+                    } else {
+                        let ticks = f32::from_bits(saved.s16) as u32;
+                        saved.s16 = ((ticks * 4).div_ceil(5) as f32).to_bits();
+                    }
+                }
+                return native;
+            }
+        }
         if focus.granted() {
             return u32::from(skill == 152);
         }
@@ -834,16 +996,22 @@ unsafe extern "C" fn skills_hp_route(
         // 2F0D18 checks the two one-use flags after the real HP debit.
         // Suppress both native sources and E232 for this call only. Let GU
         // run the original mitigation, reaction, faint and return paths.
+        let settle = |result| {
+            if cap != 0 && delta < 0 && i32::from(life.read()) < hp {
+                emit(Event::ChipLost { actor });
+            }
+            result
+        };
         if disable_guts.granted() {
             let used = (actor + 10356) as *mut [u32; 2];
             let saved = used.read();
             used.write([1, 1]);
             let result = original(actor, delta, out, route);
             used.write(saved);
-            return result;
+            return settle(result);
         }
         if !survive.granted() {
-            return original(actor, delta, out, route);
+            return settle(original(actor, delta, out, route));
         }
         let result = original(actor, 1 - hp, out, route);
         if result == 0 && life.read() == 1 {
@@ -852,7 +1020,7 @@ unsafe extern "C" fn skills_hp_route(
             out.write(1);
             ((actor + 5082) as *mut i16).write(1);
         }
-        result
+        settle(result)
     }
 }
 
@@ -1018,16 +1186,34 @@ skills_stun:
     .hidden skills_stun_resume
 skills_stun_resume: .word 0
     .popsection
+    .hidden skills_ammo_139
 skills_resistance:
+    cmp r1,#139
+    bne 5f
+    push {r2,r4,r5,r6,r7,lr}
+    mov r1,sp
+    bl skills_ammo_139
+    pop {r2,r4,r5,r6,r7,pc}
+5:  cmp r1,#152
+    beq 4f
     cmp r1,#153
     beq 3f
     movw ip,#317
     cmp r1,ip
     beq 3f
+    movw ip,#287
+    cmp r1,ip
+    beq 4f
+    cmp r1,#175
+    beq 4f
+    cmp r1,#176
+    beq 4f
+    cmp r1,#178
+    beq 4f
     cmp r1,#156
     movne r2,lr
     bne skills_lookup
-    push {r2,r4,r5,r8,ip,lr}
+4:  push {r2,r4,r5,r8,ip,lr}
     vpush {d8}
     mov r2,lr
     mov r3,sp

@@ -3,13 +3,32 @@ use super::resource::CachedResource;
 use core::ffi::CStr;
 
 pub struct Bank {
+    async_only: bool,
     resource: CachedResource,
 }
 
 impl Bank {
     pub const fn new(path: &'static CStr) -> Self {
         Self {
+            async_only: false,
             resource: CachedResource::new(0x2125bec, path),
+        }
+    }
+
+    /// Like new, but a missed preload (e.g. a first network event) can
+    /// only enqueue a background request. Never wait for media in combat.
+    pub const fn new_async(path: &'static CStr) -> Self {
+        Self {
+            async_only: true,
+            ..Self::new(path)
+        }
+    }
+
+    unsafe fn ready(&self) -> Option<u32> {
+        if self.async_only {
+            unsafe { self.resource.get_async() }
+        } else {
+            unsafe { self.resource.get() }
         }
     }
 
@@ -40,7 +59,15 @@ impl Bank {
     /// # Safety
     /// The actor must be a live hunter on GU's game thread.
     pub unsafe fn play_at(&self, actor: u32, id: u8, position: [f32; 3]) {
-        unsafe { self.queue_at(7, actor, id, position) };
+        unsafe { self.try_play_at(actor, id, position) };
+    }
+
+    /// Return true when the cue was submitted. GU still applies its area and mixer limits.
+    ///
+    /// # Safety
+    /// The actor must be a live hunter on GU's game thread.
+    pub unsafe fn try_play_at(&self, actor: u32, id: u8, position: [f32; 3]) -> bool {
+        unsafe { self.queue_at(7, actor, id, position) }
     }
 
     /// Queue a private sound request using GU's enemy mixer group. GU filters
@@ -55,23 +82,25 @@ impl Bank {
         unsafe { self.queue_at(8, ctx.actor_address(), id, position) };
     }
 
-    unsafe fn queue_at(&self, group: u32, actor: u32, id: u8, position: [f32; 3]) {
+    unsafe fn queue_at(&self, group: u32, actor: u32, id: u8, position: [f32; 3]) -> bool {
         unsafe {
             let engine = (crate::memory::entry(0x1896f5c) as *const u32).read();
             if engine == 0 {
-                return;
+                return false;
             }
-            let Some(resource) = self.resource.get() else {
-                return;
+            let Some(resource) = self.ready() else {
+                return false;
             };
             let cue = 4096 + u32::from(id);
             let lookup: unsafe extern "C" fn(u32, u32) -> u32 =
                 core::mem::transmute(crate::memory::entry(0xb68280));
-            if lookup(resource, cue) != 0 {
-                let queue: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
-                    core::mem::transmute(crate::memory::entry(0x4eeaa4));
-                queue(engine, group, resource, cue, actor, position.as_ptr() as u32);
+            if lookup(resource, cue) == 0 {
+                return false;
             }
+            let queue: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
+                core::mem::transmute(crate::memory::entry(0x4eeaa4));
+            queue(engine, group, resource, cue, actor, position.as_ptr() as u32);
+            true
         }
     }
 }

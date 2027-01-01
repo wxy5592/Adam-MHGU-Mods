@@ -64,14 +64,14 @@ def check(args, combo=False, reverse=False):
             ("太刀", 7, "贯刺 上捞斩 后退斩 瞬斩 拔刀攻击 苍辉刀"),
             ("片手剑", 1, "真空回旋斩 滑入斩 盾击 无限连斩 苍辉剑 无属性片手强化"),
             ("双刀", 11, "刃打术 扫斩 苍辉双剑"),
-            ("大锤", 2, "上挥 蓄力移动术 苍辉锤"),
+            ("大锤", 2, "上挥 挥击 蓄力移动术 苍辉锤"),
             ("狩猎笛", 12, "演奏攻击 柄击 第一音色 第二音色 第三音色"),
             ("长枪", 3, "盾击 突进终结 拔刀突刺 苍辉枪 钻头突进"),
             ("铳枪", 9, "踏步上捞斩 踏步横扫 拔刀攻击 炮击变化 炮击强化"),
             ("斩斧 F", 8, "蓄力移动术 爆发气绝 防御"),
             ("盾斧", 14, ""),
             ("操虫棍", 13, ""),
-            ("轻弩", 6, "通常弹1 通常弹2 贯通弹1 散弹1 彻甲榴弹1 火炎弹 水冷弹 电击弹 冰结弹 散弹打击化 扩散弹大爆炸"),
+            ("轻弩", 6, "通常弹1 通常弹2 贯通弹1 散弹1 彻甲榴弹1 火炎弹 水冷弹 电击弹 冰结弹 散弹打击化 扩散弹大爆炸 J槽延长"),
             ("重弩", 4, "散弹打击化 扩散弹大爆炸"),
             ("弓", 10, "曲射 无属性弓强化"),
             ("磁斩锤", 16, ""),
@@ -81,7 +81,7 @@ def check(args, combo=False, reverse=False):
         # Read the smithy selector's equipment categories directly from GU 1.4.
         retail = [category - 7 for category in g.cpu.mem_read(0x1650022, 14)]
         assert [kind for _, kind, _ in weapons] == retail + [16, 17, 18]
-        day_kinds = {0, 1, 7, 8, 9, 11, 16, 17}
+        day_kinds = {0, 1, 2, 6, 7, 8, 9, 11, 16, 17}
         specials = {11: "【专属强化】双刀双持", 17: "【专属强化】短棍肉质反转"}
         for index, (name, kind, specific) in enumerate(weapons):
             assert cursor() == index
@@ -142,15 +142,23 @@ def check(args, combo=False, reverse=False):
                 if name == "轻弩":
                     press(DOWN)
                     press(DOWN)
-                    for yes, no, key in ((1, 0, A), (0, 1, A), (0, 1, B), (0, 0, A)):
+                    for key, active in ((A, 263), (A, 272), (B, 272), (A, 281), (A, None)):
                         press(A)
                         press(RIGHT)
                         press(key)
-                        assert (g.run(query, 263), g.run(query, 281)) == (yes, no)
+                        assert all(g.run(query, bit) == (active == bit) for bit in (263, 272, 281))
                     press(RIGHT)
                     press()
                     assert g.half(panel + 92) == 1
                     expect("专用纹章", specific.split())
+                    for _ in range(11 - cursor()):
+                        press(DOWN)
+                    assert cursor() == 11 and "完美射击" in text["help"]
+                    for key, state in ((B, 0), (A, 1), (A, 0)):
+                        press(A)
+                        press(RIGHT)
+                        press(key)
+                        assert g.run(query, 758) == state
                 press(B)
                 expect(name, main)
                 assert cursor() == entry + 1
@@ -168,7 +176,7 @@ def check(args, combo=False, reverse=False):
     # 33 and 38 use binary fields per weapon. Adjacent groups, holes and
     # the last registered ID must survive a fresh process independently.
     weapons=(0,1,2,3,4,6,7,8,9,10,11,12,13,14,16,17,18)
-    extras=[340,*range(530,537),*(544+w for w in weapons)]
+    extras=[340,*range(530,537),*(544+w for w in weapons),757,758,759,760]
     options=[(base+width*w,width,maximum) for w in weapons for base,width,maximum in ((115,6,45),(576,8,91))]
     for bit in extras:
         assert not g.run(query,bit)

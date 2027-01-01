@@ -34,7 +34,7 @@ extern "C" fn stone_allowed(actor: u32) -> u32 {
         && unsafe { hunter::equipped_weapon(actor) }.is_some()) as u32
 }
 
-// 2D67A8 follows GU's event and quest checks. Resume at 2D6860 so GU
+// 2D67B0 follows GU's event and quest checks. Resume at 2D6860 so GU
 // updates the grade, sends notifications and performs its normal skill 89 query.
 #[unsafe(no_mangle)]
 extern "C" fn stone_consume(actor: u32) -> u32 {

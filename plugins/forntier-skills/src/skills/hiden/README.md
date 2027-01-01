@@ -1,5 +1,7 @@
 # 武器秘传公共结算
 
+**v1.29.2 素材预读**　完整秘传 E313、E321、E329 共用一份 frontier_hiden，按武器和生效档位预读，切换武器复用同一缓存。E506 与 E530 借用各自武器控制器的粒子库，队友光效按接收端设置准备。
+
 [十四系原版对照](../../../../../docs/mhfz-hiden.md)列出各系 T、E、两端输入版本与专属分支。PC 点数表 0xEC 的 14 行、组合表 0x594 第 241–334、375–381 行，以及 Vita 81145D94、8182C996、82C36EE4 用于区分未熟、达人、皆传、完整秘传。−25、−15、−10 归同一个未熟。未找到这些 T 的直接辿异强化。
 
 ## 使用与存档
@@ -27,7 +29,7 @@
 
 在 [mod.rs](mod.rs) 的 extensions! 清单启用对应一行，两个数字依次表示 GU 实际编号与最低档。模块导出 pub(super) 的 SOURCES、unsafe fn apply(event: Event<'_>)、fn changed()。SOURCES 是非空 &[Source]，公共入口自动包含 Stats。处理器只收满足武器与最低档的事件，仍须核对事件持有者，不能把本机效果施加到其他猎人。changed 在切换档位或装备时清理本武器状态，任务与区域切换另按具体事件管理。斩将、磁星的临时物攻在 Stats 内追加 modifiers.scale_hiden，基础倍率由本模块统一结算。[磁星](magnet.md)以物攻 115 为例，先乘 1.03 截为 118，再乘 120/100 截为 141。新增事件统一走 [公共组件](../events/mod.rs) 和 [Hook 清单](../events/hooks.rs)。
 
-从独立仓库根、完成 package.py 后运行以下专项。使用同批 NRO 和符号 ELF，角色文件只在内存中保存。刹那专项另需已构建的武器公共组件和纹章。
+从仓库根、完成 package.py 后运行以下专项。使用同批 NRO 和符号 ELF，角色文件只在内存中保存。刹那专项另需已构建的武器公共组件和纹章。
 
 ```powershell
 & $python -B -X utf8 plugins/forntier-skills/tests/verify_hiden.py $sdk

@@ -4,12 +4,13 @@ use super::{
     combat::{get, put},
     enabled,
 };
-use mhgu_sdk::{sync::Shared, weapon::style::hunter};
+use mhgu_sdk::{sync::Shared, weapon::style::{hunter, registry}};
 
 const OPTIONS: u32 = 128;
 const CURRENT: u32 = 854; // GU 27C708 -> E173C, indices 27..29
 const AMMO: u32 = 11138;
 const CAPACITY: u32 = 11140;
+const GL_SIZES: [i16; 3] = [5, 2, 3];
 
 fn choice(first: u32, count: u32) -> Option<usize> {
     (0..count)
@@ -109,6 +110,7 @@ unsafe fn bowgun(actor: u32, eq: u32, apply: bool) {
         let old = old.filter(|p| p.equip == eq && p.table == table);
         let mut rows = [None; 9];
         let mut extra = None;
+        let extreme = apply && registry::selected(6) == Some(19);
         for (i, (ammo, mut profile)) in RAPID.into_iter().enumerate() {
             let row = table + ammo * 12;
             let now = Burst::read(row);
@@ -121,6 +123,17 @@ unsafe fn bowgun(actor: u32, eq: u32, apply: bool) {
             if apply && get::<u8>(row, 4) & 1 != 0 && get::<u8>(row, 5) != 0 {
                 if enabled(OPTIONS + 151 + i as u32) {
                     new.rapid = false;
+                } else if extreme
+                    && let Some((count, scale)) =
+                        super::flavor::light::super_rapid(ammo as u8, 0)
+                {
+                    // Route ordinary shots to GU's rapid-fire actions. The
+                    // controller passes the full f32 (including 0.375) in S0.
+                    // Keep a legal profile for GU's integer-only preview.
+                    new = Burst {
+                        rapid: true,
+                        profile: [count, (scale * 100.) as u8, profile[2]],
+                    };
                 } else if !base.rapid && enabled(OPTIONS + 133 + i as u32) {
                     // E7164 grants at most one bonus shot. Do not grant
                     // the skill twice to an already rapid-firing round.
@@ -235,6 +248,26 @@ pub(super) unsafe fn update(actor: u32, weapon: Option<u8>) {
                 }
             }
             old_capacity = p.capacity;
+            if let Some((_, patched)) = p.capacity
+                && let Some(&stock) = GL_SIZES.get(original[0] as usize)
+            {
+                // A fresh E1FE4 slot 29 can equal the old patched value:
+                // e.g. Spread 2 + Load Up == Hiden 3. Only disambiguate
+                // this collision, leaving an ordinary cache hit untouched.
+                if now[2] == p.applied[2] && now[2] != p.original[2]
+                    && matches!(now[2].checked_sub(stock), Some(0 | 1))
+                    && (now[2] > stock)
+                        == (hunter::has_skill(actor, 137) || hunter::has_skill(actor, 308))
+                {
+                    original[2] = now[2];
+                }
+                // Disabling a sigil or Hiden must restore the *new* base.
+                if original[2] != p.original[2]
+                    && matches!(original[2].checked_sub(stock), Some(0 | 1))
+                {
+                    old_capacity = Some((original[2] as u8, patched));
+                }
+            }
         }
         let mut applied = original;
         let mut capacity = None;
@@ -254,14 +287,13 @@ pub(super) unsafe fn update(actor: u32, weapon: Option<u8>) {
                     .filter(|&(_, new)| new == cap)
                     .map_or(cap, |(old, _)| old);
                 let mut size = base;
-                const SIZES: [i16; 3] = [5, 2, 3];
                 // 8181CCBE / 825909C0. Select the effective family first.
                 // Do not resize to stock before applying Hiden: that would
                 // discard the extra shells every frame with sigil 75 active.
                 let hiden = mhfz_sdk::flavor::hiden::active(9);
                 let family = gl_family();
                 if (family.is_some() || hiden)
-                    && let Some(&from) = SIZES.get(original[0] as usize)
+                    && let Some(&from) = GL_SIZES.get(original[0] as usize)
                 {
                     let to = family.unwrap_or(original[0] as usize);
                     // A partially refreshed slot 29 must not disable the family.
@@ -271,7 +303,7 @@ pub(super) unsafe fn update(actor: u32, weapon: Option<u8>) {
                         _ => i16::from(hunter::has_skill(actor, 137) || hunter::has_skill(actor, 308)),
                     };
                     applied[0] = to as i16;
-                    applied[2] = if hiden { [7, 3, 4][to] } else { SIZES[to] } + extra;
+                    applied[2] = if hiden { [7, 3, 4][to] } else { GL_SIZES[to] } + extra;
                     size = applied[2] as u8;
                     capacity = Some((base, size));
                 }

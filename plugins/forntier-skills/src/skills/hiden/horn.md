@@ -29,7 +29,7 @@ MHF-Z Vita 811FE59A 管理演奏。猎人 +7 为倒计时，每次调用先减 1
 
 ## 离线验证
 
-按本机环境在独立仓库根准备标准 SDK、MHGU_ROMFS 及同批战斗组件后运行。
+按本机环境在仓库根准备标准 SDK、MHGU_ROMFS 及同批战斗组件后运行。
 
 ~~~powershell
 & $python -B -X utf8 plugins/forntier-skills/tests/verify_hiden_horn.py $sdk ../mhfz主文件.elf

@@ -21,8 +21,15 @@ BASE = 0x9400000
 PLUGIN = ROOT / "dist/Adam-1-武器公共组件/romfs/nativeNX/plugins/paired-weapons.nro"
 PATH = "savedata:/07-forntier-weapons-0.bin"
 SITES = {0x5B91E8, 0x1781E4, 0x71808C, 0x2AD290, 0x16C0C8, 0x178864,
-         0x178038, 0x1748B0, 0x29B8D4, 0x27A864, 0x57F558, 0x307F20, 0x2B76D4, 0x281F00, 0x2E0874, 0x38AAF8, 0x177500, 0x6343C0, 0x47B5A0, 0x119AA68, 0x2B8F98, 0x3015F0, 0x169704, 0x200510, 0x1FFFFC, 0x470E70, 0x178684, 0x4A30DC, 0x4A3164}
+         0x178038, 0x1748B0, 0x29B8D4, 0x27A864, 0x57F558, 0x307F20, 0x2B76D4, 0x281F00, 0x2E0874, 0x38AAF8, 0x177508, 0x6343C0, 0x47B5A0, 0x119AA68, 0x2B8F98, 0x3015F0, 0x169704, 0x200510, 0x1FFFFC, 0x470E70, 0x178684, 0x4A30DC, 0x4A3164}
 VT = (176, 156, 104, 140)
+
+
+def active_sites(g):
+    physical = components.physical_sites(g)
+    if physical == components.HXE1:
+        assert not (components.LEGACY & set(g.hooks))
+    return (SITES - components.LEGACY) | physical
 
 
 def start(args, files=None, combo=False, reverse=False, purple=None):
@@ -49,7 +56,11 @@ def start(args, files=None, combo=False, reverse=False, purple=None):
             if fn in ex:
                 g.run(ex[fn], MANAGER)
         if base == BASE:
-            assert set(g.hooks) - before == SITES - (before & {skills.TRAVEL})
+            physical = components.LEGACY
+            if b"mhgu::HunterHitExtensionsV1" in args.plugin.read_bytes():
+                physical = components.physical_sites(g)
+            expected = (SITES - components.LEGACY) | physical
+            assert set(g.hooks) - before == expected - before
     if purple and reverse:
         purple_lib.install(g, purple)
     for table,_ in (LOBBY,QUEST):
@@ -198,7 +209,8 @@ def verify(g):
 
 def with_weapons(args, reverse):
     """Existing packed weapon set, with the eight companion NROs replaced."""
-    from verify_style import SAVE as style_path, character_save, select_character, service
+    from verify_style import SAVE as style_path, select_character, service
+    from azure_sdk import selected_styles
     selected = {0: 10, 11: 11, 7: 12, 8: 13, 1: 14, 9: 15}
     # Use the actual packaged NROs. The base pack supplies assets only.
     paths = {p.name: p for p in (ROOT / "dist/Adam-1-边境武器配套/romfs/nativeNX/plugins").glob("*.nro")}
@@ -209,7 +221,7 @@ def with_weapons(args, reverse):
     }
     assert paths.keys() == expected, paths
     assert all((args.weapons / name).is_file() for name in expected)
-    g = start(args, {style_path: character_save(selected)}, combo=True,
+    g = start(args, {style_path: selected_styles(selected)}, combo=True,
               reverse=reverse, purple=args.purple)
     for i, path in enumerate(sorted(paths.values(), key=lambda p: p.name, reverse=reverse)):
         exports = g.load(path, 0xB000000 + i * 0x400000)

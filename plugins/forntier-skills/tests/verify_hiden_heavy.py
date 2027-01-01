@@ -89,7 +89,7 @@ def gu(sdk):
     def snapshot(c):
         return (g.half(c + 56), g.get(c + 72), g.half(c + 80), g.cpu.mem_read(c + 86, 1)[0])
 
-    g.stub(g.trampolines[0x176AD0], lambda _, c, *_args: seen.append(snapshot(c)) or 42)
+    g.stub(g.skill_resume, lambda _, c, *_args: seen.append(snapshot(c)) or 42)
 
     def shot(ammo, phase=0):
         write(g, settings + 4, "III", 42, ammo, a)
@@ -109,7 +109,7 @@ def gu(sdk):
     def check(amount=None, stun=None):
         original = snapshot(hit)
         raw, flags, value, ko = original
-        assert g.run(0x176AD0, g.collision, hit, g.enemy, 0, 0, 0, 0, 0) == 42
+        assert g.run(g.skill_contact, g.collision, hit, g.enemy, 0, 0, 0, 0, 0) == 42
         expected = raw, flags, value if amount is None else amount, ko if stun is None else stun
         assert seen == [expected], (g.get(settings + 8), original, seen, expected)
         seen.clear()

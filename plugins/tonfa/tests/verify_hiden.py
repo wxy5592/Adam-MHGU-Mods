@@ -100,13 +100,13 @@ def scenario(g, actor, callbacks, charge, dispatch_time, sprite, set_action, pad
     assert charge() == 2500 and dispatch_time(2) == 100
     rank = 4
     assert dispatch_time(2) == 83 and charge() == 2500
-    assert g.cpu.mem_read(meter + 4, 1)[0] == 6 and sprite(1) == 335
+    assert g.cpu.mem_read(meter + 4, 1)[0] == 6 and sprite(1) == 1
     check(5)
     for _ in range(13):
         local_hit(36)
     check(6)
     assert charge() == 3000 and dispatch_time(128) == 100
-    assert (sprite(2), sprite(4)) == (144, 145)
+    assert (sprite(2), sprite(4)) == (5, 6)
     rank = 5
     check(6)
 
@@ -133,12 +133,12 @@ def scenario(g, actor, callbacks, charge, dispatch_time, sprite, set_action, pad
     hit(12)
     assert dispatch_time(2) == 100 and charge() == 3000
     assert (sprite(2), sprite(4), sprite(6), sprite(7), sprite(8), sprite(9)) == (
-        144, 145, 197, 220, 226, 253)
+        5, 6, 197, 220, 226, 253)
     flashes = set()
     for _ in range(60):
         dispatch_time(2)
         flashes.add(sprite(10))
-    assert flashes == {None, *range(148, 164)}
+    assert flashes == {None, *range(9, 25)}
     rank = 3
     assert dispatch_time(2) == 100 and charge() == 2500
     rank = 4

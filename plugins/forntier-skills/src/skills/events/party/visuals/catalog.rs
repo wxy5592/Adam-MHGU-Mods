@@ -1,6 +1,6 @@
 //! One entry per E. Slots are permanent on the wire and in FSK1.
 //! No peer-supplied joint number, pointer or resource path may reach GU.
-use crate::skills::{MENU, katsu, futai, garou, lion, moushin, reflect, thunder};
+use crate::skills::{MENU, kougeki, kouryu, katsu, futai, garou, lion, makunashi, moushin, reflect, shifuku, thunder};
 use mhgu_sdk::weapon::style::movement;
 
 pub(super) struct State {
@@ -66,6 +66,70 @@ pub(super) const ENTRIES: &[Entry] = &[
     Entry {
         joint: Some(Pulse { variants: 1, play: crate::skills::hiden::lance::play }),
         ..Entry::new(329, 12)
+    },
+    Entry {
+        state: Some(State {
+            read: kougeki::level,
+            // A separate pulse carries every success, even if already capped.
+            play: |a, stage, rise| if !rise && stage <= 2 {
+                unsafe { kougeki::play(a, if stage == 2 { 3 } else { 1 }) }
+            },
+            first: [2.; 3],
+            period: [10.; 3],
+        }),
+        joint: Some(Pulse { variants: 3, play: |a, v| if v != 1 {unsafe{kougeki::play(a,v)}} }),
+        ..Entry::new(502, 13)
+    },
+    Entry {
+        joint: Some(Pulse { variants: 1, play: kouryu::restore_fx }),
+        points: &[
+            Point { code: 6, play: kouryu::burst },
+            Point { code: 7, play: |a,p| unsafe {reflect::fx::impact(a,p)} },
+        ],
+        ..Entry::new(480, 14)
+    },
+    Entry {
+        points: &[Point { code: 8, play: crate::skills::adapt::impact }],
+        ..Entry::new(463, 15)
+    },
+    Entry {
+        state: Some(State {
+            read: shifuku::level,
+            play: |a, _, _| unsafe { shifuku::fx::play(a, 4) },
+            first: [60.; 3],
+            period: [60.; 3],
+        }),
+        joint: Some(Pulse { variants: 4, play: shifuku::fx::play }),
+        flash: Some(Pulse { variants: 5, play: shifuku::fx::restore }),
+        ..Entry::new(514, 16)
+    },
+    Entry {
+        state: Some(State {
+            read: makunashi::stage,
+            play: makunashi::play,
+            first: [32., 42., 32.],
+            period: [32., 42., 32.],
+        }),
+        points: &[Point { code: 9, play: |a, p| unsafe { garou::impact(a, p) } }],
+        ..Entry::new(520, 17)
+    },
+    Entry {
+        joint: Some(Pulse { variants: 2, play: crate::skills::vampire::play }),
+        ..Entry::new(461, 18)
+    },
+    Entry {
+        joint: Some(Pulse { variants: 1, play: crate::skills::ranged_fx::blue }),
+        ..Entry::new(454, 19)
+    },
+    Entry {
+        state: Some(State {
+            read: |a| crate::skills::gap::active_for(a) as usize,
+            play: |a, stage, rise| if stage == 1 { unsafe { crate::skills::ranged_fx::gap(a, rise) } },
+            first: [58.; 3],
+            period: [60.; 3],
+        }),
+        points: &[Point { code: 10, play: crate::skills::ranged_fx::peer_impact }],
+        ..Entry::new(523, 20)
     },
     // HUD uses the gameplay snapshot, never a second visual packet.
     Entry { hud: true, ..Entry::new(517, 7) },

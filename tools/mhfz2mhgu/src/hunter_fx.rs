@@ -25,6 +25,8 @@ const SNS_STRIPS: &[u16] = &[501, 504, 505, 506, 507];
 
 #[derive(Clone, Copy)]
 enum WeaponEffect {
+    Hammer,
+    LightBowgun,
     SwordShield,
     Gunlance,
     SwitchAxe,
@@ -41,6 +43,14 @@ pub fn extract(dat: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
 
 pub fn long_sword(dat: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
     convert(dat, out, gu_weapon, WeaponEffect::LongSword)
+}
+
+pub fn hammer(dat: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    convert(dat, out, gu_weapon, WeaponEffect::Hammer)
+}
+
+pub fn light_bowgun(dat: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    convert(dat, out, gu_weapon, WeaponEffect::LightBowgun)
 }
 
 pub fn gunlance(dat: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
@@ -148,11 +158,67 @@ pub fn garou(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
     skill_bank(effect_bin, out, gu_weapon, "frontier_garou", 0, &[])
 }
 
+/// 81208FD2 emits one pulse at joint 2, including multi-round savings.
+pub fn ammo_save(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    compile_skill(effect_bin, out, gu_weapon, "frontier_ammo_save", |playback, bundle| {
+        playback.delayed_bank(&effect_banks(bundle)?(3010)?, 3010, &[5])
+    })
+}
+
+/// 816EFCC4 (remote heavy / local impact), 8114A0D0 (sustain / rise).
+pub fn gap(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    skill_bank(effect_bin, out, gu_weapon, "frontier_gap", 3012, &[12, 13, 14, 15])?;
+    let dat = effect_bin.parent().context("missing effect.bin directory")?;
+    save(&out.join("sound.arc"), arc::encode(&mhfz2mhgu::sound::gap(dat)?)?)
+}
+
+/// 81148AF8: normal and capped absorption.
+pub fn vampire(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    compile_skill(effect_bin, out, gu_weapon, "frontier_vampire", |playback, bundle| {
+        playback.delayed_bank(&effect_banks(bundle)?(3010)?, 3010, &[12, 31])
+    })
+}
+
+/// 81812400. The third selector is exclusive to Q027.
+pub fn makunashi(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    skill_bank(effect_bin, out, gu_weapon, "frontier_makunashi", 3003, &[17, 18, 20])
+}
+
+/// 81146E1A, 81149AFE, 811470C0. Sharpening uses the existing hiden bank.
+pub fn shifuku(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    compile_skill(effect_bin, out, gu_weapon, "frontier_shifuku", |playback, bundle| {
+        let bank = effect_banks(bundle)?;
+        playback.delayed_bank(&bank(3017)?, 3017, &[17, 18, 29, 30])?;
+        playback.delayed_bank(&bank(3013)?, 3013, &[12])
+    })
+}
+
 pub fn moushin(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
     skill_bank(effect_bin, out, gu_weapon, "frontier_moushin", 3017, &[21, 19, 22, 20, 32, 31])?;
     let dat = effect_bin.parent().context("missing effect.bin directory")?;
     let audio = mhfz2mhgu::sound::moushin(dat)?;
     save(&out.join("sound.arc"), arc::encode(&audio)?)
+}
+
+/// 816EF8F6. Both emitters share a selector, with a four-tick offset.
+pub fn adapt(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    compile_skill(effect_bin, out, gu_weapon, "frontier_adapt", |playback, bundle| {
+        playback.delayed_bank(&effect_banks(bundle)?(3010)?, 3010, &[2])
+    })
+}
+
+/// E502. Normal and capped flashes, each followed by a five-tick pulse.
+pub fn kougeki(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    skill_bank(effect_bin, out, gu_weapon, "frontier_kougeki", 3004, &[7, 8, 11, 12])
+}
+
+/// E480. Restoration and object 127 use distinct banks and independent gates.
+pub fn kouryu(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    compile_skill(effect_bin, out, gu_weapon, "frontier_kouryu", |playback, bundle| {
+        let bank = effect_banks(bundle)?;
+        playback.delayed_bank(&bank(3010)?, 3010, &[22])?;
+        playback.delayed_bank(&bank(3017)?, 3017, &[23])
+    })
 }
 
 pub fn thunder(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
@@ -169,6 +235,18 @@ pub fn thunder(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
         }
         playback.delayed_bank(&bank, 3004, &[9, 10, 0, 1])
     })
+}
+
+/// Only the two short arcs from effect.bin 3004. No E494 activation burst or buff.
+pub fn zin_bolt(effect_bin: &Path, out: &Path, gu_weapon: &Path) -> Result<()> {
+    skill_bank(effect_bin, out, gu_weapon, "frontier_zin_bolt", 3004, &[0, 1])?;
+    // Both weapon plugins can build without this optional pack. Check their
+    // constant two-route layout at conversion time.
+    anyhow::ensure!(
+        read(&out.join("routes.bin"))? == [0, 0, 2, 0, 2, 0, 2, 0],
+        "unexpected thunder arc selector layout"
+    );
+    Ok(())
 }
 
 fn skill_bank(
@@ -245,6 +323,17 @@ fn convert_assets(
     weapon_effect: WeaponEffect,
 ) -> Result<Vec<Asset>> {
     let (namespace, effects): (_, &[(u16, &[u16])]) = match weapon_effect {
+        WeaponEffect::Hammer => ("frontier_hm", &[
+            (4024, &[0, 1, 2, 3, 4, 5, 7, 8]),
+            (4035, &[0, 7, 10, 11, 12]),
+            (4036, &[0, 7, 10, 11, 12]),
+        ]),
+        // 811DB10E, event 10 flag 4. 1030 tracks dry and shallow water.
+        // 811DCB30's J cue is 4003:15. The +3674 charge for :16 requires w01.
+        WeaponEffect::LightBowgun => (
+            "frontier_lbg",
+            &[(4005, &[5]), (4008, &[2]), (4035, &[7]), (4036, &[7]), (4003, &[15])],
+        ),
         WeaponEffect::SwordShield => ("frontier_sns", &[
             (3013, &[10]), (4020, &[0, 4, 5, 9, 11, 12, 13, 17, 18]),
             (4035, &[2, 3, 7]), (4036, &[2, 7]),
@@ -321,6 +410,15 @@ fn convert_assets(
     }
     let dual_blades = matches!(weapon_effect, WeaponEffect::DualBlades);
     let motion_weapon = match weapon_effect {
+        WeaponEffect::Hammer => {
+            playback.footfalls(0.)?;
+            playback.charge()?;
+            Some(2)
+        }
+        WeaponEffect::LightBowgun => {
+            playback.footfalls(0.)?;
+            Some(5)
+        }
         WeaponEffect::Tonfa => {
             playback.footfalls(0.)?;
             let dragon = [14, 15, 16, 18, 19, 20, 23, 27, 32, 33];
@@ -365,6 +463,7 @@ fn convert_assets(
             motion = motion.chunks_exact(18)
                 .filter(|row| row[..2] != 1210u16.to_le_bytes())
                 .flatten().copied().collect();
+            playback.guard_impact()?;
             // 817BFDC8 / 817BFDE8 emit this ground burst outside the clip timeline.
             playback.delayed_bank(&load_bank(4010)?, 4010, &[39])?;
             playback.sharpen()?;
@@ -634,6 +733,11 @@ fn motion_fx(data: &[u8], weapon_id: usize) -> Result<Vec<u8>> {
             let selector = half(row, 6)?;
             let keep = match (weapon_id, clip, kind) {
                 (_, _, 8) => false, // 817BD8FE immediately returns.
+                (2, _, 1 | 5 | 6) => true,
+                (2, _, _) => anyhow::bail!("unknown w02 motion FX {clip}: {row:?}"),
+                (5, _, 1) if selector == 100 => true,
+                (5, 1030, 5) if (bank, selector) == (4035, 7) => true,
+                (5, _, _) => anyhow::bail!("unsupported w05 motion FX row {clip}: {row:?}"),
                 (0, 1465 | 1476, 5..=7) => (bank, selector) != (4022, 8), // Alpha stays zero.
                 (0, 1469 | 1474, 5 | 6) => true,
                 (6, 1444..=1447, 0 | 3 | 5 | 7) | (6, 1448, 2 | 5) | (6, 1450, 0) => true,

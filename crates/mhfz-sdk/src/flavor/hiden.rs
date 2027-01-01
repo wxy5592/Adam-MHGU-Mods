@@ -67,7 +67,8 @@ const STAR_TAG: u32 = u32::from_le_bytes(*b"MGS1");
 pub struct MagnetStar {
     pub refill_owner: extern "C" fn(u32),
     /// # Safety
-    /// Pass a live quest hunter on the game thread. Only selectors 40..42 are valid.
+    /// Pass a live quest hunter on the game thread. Selector 0 queues the bank
+    /// without emitting anything (ignored by older controllers). 40..42 play FX.
     pub emit: unsafe extern "C" fn(u32, u16),
 }
 

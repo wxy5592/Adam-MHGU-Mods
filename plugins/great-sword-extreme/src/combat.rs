@@ -1,13 +1,14 @@
 //! Register Frontier move events through GU's shared weapon collision volume.
 
 use mhfz_sdk::combat::{HitWindow, attacker_hitstop};
+use mhgu_sdk::combat::hit::{HitPolicy, PartPriority};
 use mhfz_sdk::flavor;
 use mhgu_sdk::{
     combat::collision::{CachedHitShape, Contact, HitShape},
     sync::Shared,
     weapon::style::{action::{self, Attack}, physical},
 };
-use crate::battle::{local, read, write};
+use crate::battle::{controlled as local, read, write};
 
 pub(super) static POWER: physical::Rule = physical::Rule {
     scope: physical::Scope::BladeSlots,
@@ -127,7 +128,7 @@ pub(super) unsafe fn emit(
         } else if deflectable {
             flags |= Attack::DEFLECTABLE;
         }
-        let registered = Attack {
+        let attack = Attack {
             template,
             power,
             delay,
@@ -135,23 +136,27 @@ pub(super) unsafe fn emit(
             flags,
             shape,
             no_sharpness_cost: u32::from(radiance),
-        }
-        .submit_with_hitstop(player, attacker_hitstop(row.source_hitstop));
-        if registered {
-            day(player, radiance);
-            if enhanced {
-                flavor::sigil_flash(player);
-            }
+        };
+        let mut policy = HitPolicy::DEFAULT.hitstop(attacker_hitstop(row.source_hitstop));
+        if radiance {
+            policy = policy.prioritize(PartPriority::BestCut);
         }
         // 811D4328 arms 811D83CE only for attack events 16 and 17.
-        if registered && arm_contact_shake {
+        if arm_contact_shake {
             let (group, slot) = mhgu_sdk::weapon::style::action::current(player);
             if matches!(
                 mhgu_sdk::weapon::style::action::custom_id(group, slot),
                 Some(0..=2 | 5..=18 | 29..=32 | 37..=39 | 54..=58 | 64 | 68 | 69)
             ) {
                 let impact = if source == 247 { counter_impact } else { blade_impact };
-                mhgu_sdk::weapon::style::action::melee::first_impact(player, 0, impact);
+                policy = policy.first_impact(impact);
+            }
+        }
+        let registered = policy.submit(player, &attack);
+        if registered {
+            day(player, radiance);
+            if enhanced {
+                flavor::sigil_flash(player);
             }
         }
         shape_override
@@ -183,10 +188,6 @@ unsafe fn radiance_origin(owner: u32, hit: u32) -> Option<[f32; 3]> {
         return None;
     }
     crate::battle::radiance_origin(owner, unsafe { *((hit + 132) as *const u32) })
-}
-
-pub(super) unsafe extern "C" fn prioritizes_cut(owner: u32, hit: u32) -> bool {
-    unsafe { radiance_origin(owner, hit) }.is_some()
 }
 
 // 811D83CE consumes one contact per blade event. Reactions 2 and 3 use preset 2.

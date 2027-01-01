@@ -27,7 +27,8 @@ def verify_dispatch(g):
                                               arm.UC_ARM_REG_R2, arm.UC_ARM_REG_R3)]
         actual.append(args + [g.get(sp + off) for off in range(0, 16, 4)])
 
-    resume = g.trampolines[0x176AD0]
+    # HXR1 leaves 176AD0 unpatched and returns that address as continuation.
+    resume = g.trampolines.get(0x176AD0, 0x176AD0)
     assert bytes(g.cpu.mem_read(resume, 8)) == struct.pack("<II", 0xE92D4FF0, 0xE24DD004)
     g.cpu.hook_add(UC_HOOK_CODE, observe, begin=resume, end=resume)
     args = [g.alloc(10600), contact, enemy, point, g.alloc(16), g.alloc(16), body, g.alloc(4)]
@@ -107,7 +108,7 @@ def verify(g, *, routed=True, peer_replay=None, both=False, guard_scene=None):
 
     tracing = any("[FS4] damage trace" in line for _, line in g.logs)
 
-    def settle():
+    def settle(damage=102, part=3):
         # Real 97DDC ignores DTT parts without a stagger threshold. Supply a
         # normal active part and run through HP deduction, before the reaction.
         vt, tune = g.get(a1), g.get(a1 + 30188)
@@ -115,21 +116,21 @@ def verify(g, *, routed=True, peer_replay=None, both=False, guard_scene=None):
         write(a1 + 5164, "f", 1.)
         parts = g.alloc(80)
         g.put(tune + 104, parts)
-        write(parts + 10 * 3, "H", 500)
-        write(s1 + 958 + 12 * 3, "H", 500)
+        write(parts + 10 * part, "H", 500)
+        write(s1 + 958 + 12 * part, "H", 500)
         write(s1 + 23856, "h", -1)
         g.put(s1 + 884, 3000)
         assert g.get(s1 + 880) == 3000
         g.run(0x97DDC, a1, until=0x9A828)
-        assert g.get(s1 + 880) == 2898 and g.half(s1 + 958 + 12 * 3) == 398
+        assert g.get(s1 + 880) == 3000 - damage and g.half(s1 + 958 + 12 * part) == 500 - damage
         g.put(a1, vt)
         flush()
-        if tracing:
+        if tracing and damage == 102:
             assert any("before=3000 after=2898 drop=102 buffered=102 prior=0" in line
                        for _, line in g.logs)
-        print("GU 97DDC reduced HP 3000 -> 2898 and stagger 500 -> 398")
+        print(f"GU 97DDC reduced HP 3000 -> {3000-damage} and stagger 500 -> {500-damage}")
 
-    def check(expected, part=3, hp=None, enemy=None, *, apply=False, sharpness=120):
+    def check(expected, part=3, hp=None, enemy=None, *, apply=False, sharpness=120, deduct=False):
         enemy = a1 if enemy is None else enemy
         s = s1 if enemy == a1 else s2
         hp = sum(expected) if hp is None else hp
@@ -154,8 +155,8 @@ def verify(g, *, routed=True, peer_replay=None, both=False, guard_scene=None):
             assert [g.half(status + 1176 + i * 2) for i in range(8)] == expected_parts
             assert not any(g.cpu.mem_read(status + 1192, 44))  # no cut, status, KO or exhaust
         assert g.get(actor + 10100) == sharpness
-        if apply:
-            settle()
+        if apply or deduct:
+            settle(hp,part)
         clear()
 
     try:

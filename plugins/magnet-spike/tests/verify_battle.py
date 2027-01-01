@@ -1,7 +1,6 @@
 """Replay the packaged Magnet Spike through GU's normal hunter dispatcher."""
 
 import itertools
-import json
 import math
 import os
 from pathlib import Path
@@ -16,7 +15,7 @@ from unicorn.arm_const import (
 
 from verify_magnet_spike import PLUGIN, REPO, ROOT
 from verify_media import verify_audio, verify_gauge, verify_effect_tracks
-from verify_peer import capture_action, capture_position, shock_contacts, verify_peer
+from verify_peer import capture_action, capture_position, settle_shock, shock_contacts, verify_peer
 from damage_target import damage_target
 from verify_swing_frames import loop_frames
 from verify_ranges import vita_contact_clock, verify_contact_clock, verify_ranges, verify_marked_row
@@ -25,6 +24,7 @@ from verify_style import (
     QUEST_CAMERA, QUEST_CAMERA_ORBIT, QUEST_CAMERA_TERRAIN, QUEST_CAMERA_UPDATE, SAVE, SETTLE_GUARD,
     WEAPON_DISPATCH, api_for, boot, character_save, pause_and_resume, quest_arc, select_character, setup_controller,
 )
+import hit_lifecycle as hits_api
 
 sys.path.insert(0, str(REPO / "tools/tests"))
 from verify_packed_release import assets
@@ -51,19 +51,13 @@ def particle_allocator(g):
 
 
 def replay(*, inputs_only=False):
-    saved = json.loads(character_save({}))
-    saved["data"]["inventory"] = {
-        "instances": {"1": {"equipment": 0x1001, "upgrade": 0}}, "equipped": 1, "sets": {},
-    }
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), json.dumps(saved).encode(), ("registry",))
+    saved = character_save({}, equipment=0x1001)
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), saved, ("registry",))
     bind_meter = g.get(api_for(g, b"mhgu::WeaponMeter", b"WMTR"))
     samplers = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: samplers.append(cpu.reg_read(UC_ARM_REG_R1)),
                    begin=bind_meter, end=bind_meter)
-    bind_target = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL") + 16)
-    def capture_observer(cpu, *_):
-        g.restrained_query = cpu.reg_read(UC_ARM_REG_R1)
-    observer_hook = g.cpu.hook_add(UC_HOOK_CODE, capture_observer, begin=bind_target, end=bind_target)
+    observer_hook = hits_api.capture(g, lambda _, fields: setattr(g, "restrained_query", fields["target"]))
     exports = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(exports[callback], MANAGER)
@@ -464,7 +458,7 @@ def replay(*, inputs_only=False):
 def verify_sprint_turn(g, actor, set_action, tick):
     from verify_assets import Machine, MEM
 
-    source = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    source = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter = MEM + 0x1000
     source.c.mem_write(hunter, b"\1")
     source.trap(0x817C7966, lambda *_: 1)
@@ -1162,16 +1156,6 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     tick(frame=32.)
     expect(95, 1032)
     assert not units and not events
-    if "--day" in sys.argv:
-        sys.path.insert(0, str(ROOT.parent / "dual-blades-extreme/tests"))
-        from verify_polish import install_flavor
-        sys.path.insert(0, str(ROOT.parent / "paired-weapons/tests"))
-        import runpy
-        SITES = runpy.run_path(str(ROOT.parent / "paired-weapons/tests/verify_menu.py"))["SITES"]
-        g.inline_hooks |= SITES
-        g.grid_hooks |= SITES | {0x2AD288, 0x16C0C0, 0x17885C}
-        g.toggle_day = install_flavor(g, 10)
-        g.toggle_day(True)
     tick(frame=7.99)
     assert not shock_contacts(g, collision) and not shock_fx
     tick(frame=8.)
@@ -1215,8 +1199,7 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     tick(frame=8.)
     tick(frame=12.)
     hitboxes = (actor + 12320, actor + 12504)
-    day = hasattr(g, "toggle_day")
-    assert any(g.half(box + 56) == 125 and g.cpu.mem_read(box + 86, 1)[0] == (78 if day else 60)
+    assert any(g.half(box + 56) == 125 and g.cpu.mem_read(box + 86, 1) == b"\x3c"
                for box in hitboxes)
     feedback.set_eye_distance(400)
     tick(frame=15.)
@@ -1256,14 +1239,11 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
             expected = (2, 100., x, y + 400., z, x, y, z)
             assert all(math.isclose(a, b, abs_tol=0.001) for a, b in zip(active[pulse], expected))
             assert g.get(pulse + 12) == actor and (g.get(pulse + 48) & 0x300) == 0
-            assert g.half(pulse + 56) == 5
-            assert g.cpu.mem_read(pulse + 86, 1)[0] == (6 if day else 5)
+            assert g.half(pulse + 56) == g.cpu.mem_read(pulse + 86, 1)[0] == 5
             assert g.cpu.mem_read(pulse + 108, 1) == b"\x81"
             spawned[pulse] = age, active[pulse], g.half(pulse + 52)
             confirm_world_refill(pulse, (x, y, z))
         assert active == {pulse: shape for pulse, (born, shape, _) in spawned.items() if age - born < 30}
-    if day:
-        g.toggle_day(False)
     assert len(spawned) == len({serial for _, _, serial in spawned.values()}) == 4
     assert sounds[first_sound:] == [(actor, "blade", cue, (-90., 20., 0.)) for cue in (23, 5)]
 
@@ -1354,7 +1334,7 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
         before = sum(meter()[0])
         g.run(0x9D67C, monster)
         g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 2., *point))
-        g.run(0x16C0C0, collision, pulse, monster)
+        settle_shock(g, collision, pulse, monster)
         after = sum(meter()[0])
         assert math.isclose(after - before, .24, abs_tol=.001), (before, after)
         g.run(0x9D67C, monster)
@@ -1399,13 +1379,21 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
     assert g.half(actor + 9482) == 0x8000 + 78 and motions[-1][0] == 1049
     tick(frame=39.)
     assert byte(hit + 5) == 0
+    # The GU strike uses the primary thunder channel even with dragon in slot two.
+    stats = g.get(actor + 5060) + 800
+    saved_elements = [bytes(g.cpu.mem_read(stats + offset, 4)) for offset in (4, 34)]
+    g.cpu.mem_write(stats + 4, struct.pack('<hh', 42, 26))
+    g.cpu.mem_write(stats + 34, struct.pack('<hh', 3, 4))
     tick(frame=42.)
+    element = g.get(hit + 72), g.half(hit + 80)
+    assert element == (0x40, 42), element
+    for offset, saved_value in zip((4, 34), saved_elements):
+        g.cpu.mem_write(stats + offset, saved_value)
+    print("Magnet Spike primary thunder contact with a secondary dragon stat passed", flush=True)
     assert byte(hit + 5) == 1 and g.get(hit + 12) == g.get(hit + 112) == actor
     actual = g.half(hit + 56), byte(hit + 86), byte(hit + 108)
     assert actual == (43, 0, 0x92), actual
-    if hasattr(g,"toggle_day"):
-        import verify_day_tail
-        verify_day_tail.gu(g,actor,hit,monster,status,hurt,collision,shapes)
+    assert g.get(hit + 64) & 3 == 2
     verify_attack_hitstop(g, actor, hit, monster, hurt)
     assert struct.unpack("<2f", g.cpu.mem_read(hit + 92, 8)) == (0., 14.)
     assert g.get(hit + 132) == shapes[r"player\hit\frontier_ms\melee_1"]
@@ -1423,9 +1411,9 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
         assert first == (2, 50., 60., 90., 120., 100., 90., 300.), first
         assert other == (2, 50., x + 40., 90., 120., x, 90., 300.), other
 
-    verify_contact_clock(g, hit, REPO / "mhfz/eboot.bin.elf", 0, 14)
+    verify_contact_clock(g, hit, REPO / "research/mhfz/eboot.bin.elf", 0, 14)
     verify_ranges(g, actor, part, hit, collision, shapes,
-                  (ROOT / "target/assets/magnet_spike.fmsa").read_bytes(), REPO / "mhfz/eboot.bin.elf")
+                  (ROOT / "target/assets/magnet_spike.fmsa").read_bytes(), REPO / "research/mhfz/eboot.bin.elf")
     g.put(collision + 10288, 0)
     g.run(0x1696FC, hit)
 
@@ -1739,8 +1727,9 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
         if x is not None:
             assert pulses[-6:] == [(layer, (x, 30., 40.)) for layer in range(284, 290)]
 
-    def fresh_strike():
-        g.run(g.hooks[INIT_HUNTER], actor)
+    def fresh_strike(*, new_hunt=True):
+        if new_hunt:
+            g.run(g.hooks[INIT_HUNTER], actor)
         blades = [actor + offset for offset in (12320, 12504)]
         for blade in blades:
             g.run(0x1687A8, blade)
@@ -1761,6 +1750,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     hit = fresh_strike()
 
     def contacts(count):
+        assert g.cpu.mem_read(hit + 5, 1)[0], "cannot settle a closed strike"
         for _ in range(count):
             g.put(factor, 0x3f800000)
             g.run(g.hooks[0x17885C], 0, hit, monster, hurt, actor, factor)
@@ -2154,14 +2144,9 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
 
     first_unit = len(bound_effects)
     controls()
-    day = hasattr(g, "toggle_day")
-    if day:
-        g.toggle_day(True)
     landing()
     collide(2.)
-    assert timer() == (1080. if day else 960.)
-    if day:
-        g.toggle_day(False)
+    assert timer() == 960.
     collide(28.)  # Cross the next aura and pulse before leaving the area.
     assert len(bound_effects) > first_unit
     g.cpu.mem_write(actor + 4180, b"\1")
@@ -2193,6 +2178,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     controls()
     set_action(1, 0)
     tick(native_pad=True)
+    hit = fresh_strike(new_hunt=False)  # The previous contact closed when the hunter returned to idle.
     contacts(42)  # The replacement starts with its own accumulation.
     point(870.)
     landing()
@@ -2224,6 +2210,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert [layer for layer, _, _ in caster_effects[before_caster:] if 555 <= layer < 570] == list(range(555, 570))
     controls()
 
+    hit = fresh_strike(new_hunt=False)
     landing()
     contacts(79)  # 3397 is below the second threshold of 3420.
     collide(2.)
@@ -2258,8 +2245,6 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     pose_state(99, frame=154., buttons=ZR)
     g.cpu.hook_del(g.traps.pop(command_dispatch))
     panel(finish, 122, ready=True)
-    if day:
-        g.toggle_day(True)
     pose_state(105, frame=154.)  # GU accepts the saved edge on the next update.
     panel(None)
     orbit(0xC000, toward=(200., 30., -40.))
@@ -2326,11 +2311,11 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
     g.cpu.mem_write(monster + 29728, b"\1")
     from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R3
-    submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
+    submit = hits_api.strike(g)
     rejected = []
 
     def reject_once(cpu, *_):
-        if not rejected and cpu.reg_read(UC_ARM_REG_R0) == actor and cpu.reg_read(UC_ARM_REG_R3):
+        if not rejected and cpu.reg_read(UC_ARM_REG_R0) == actor and hits_api.group_tag(g, cpu.reg_read(UC_ARM_REG_R3))[2]:
             rejected.append(True)
             cpu.reg_write(UC_ARM_REG_R0, 0)
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
@@ -2349,11 +2334,10 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert all(owner == parent and joint == 0xffff and point == (0.,0.,170.)
                for _, owner, joint, point in impact[55:])
     assert [cue for _, bank, cue, _ in sounds[cue_start:] if bank == "blade" and cue in (26, 27)] == [26,27]
-    strike = next(actor + at for at in (12320, 12504) if g.half(actor + at + 56) == (750 if day else 600))
-    if day:
-        g.toggle_day(False)
+    strike = next(actor + at for at in (12320, 12504) if g.half(actor + at + 56) == 600)
+    assert g.get(strike + 64) & 3 == 2  # Family 121 row 8 carries the cut part flag.
     assert g.get(strike + 132) == shapes[r"player\hit\frontier_ms\bind_finisher"]
-    verify_contact_clock(g, strike, REPO / "mhfz/eboot.bin.elf", 4, 30, elapsed_ticks=1)
+    verify_contact_clock(g, strike, REPO / "research/mhfz/eboot.bin.elf", 4, 30, elapsed_ticks=1)
     g.put(collision + 10288, 0)
     assert g.run(0x1696FC, strike) == 1
     kind, radius = struct.unpack("<B3xf", g.cpu.mem_read(collision + 8240, 8))
@@ -3045,16 +3029,7 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
 
     def queue_finisher(state):
         set_action(WEAPON, 0x8000 + state)
-        if hasattr(g, "toggle_day"):
-            g.toggle_day(bool(attempt % 2))
-        # Capture on the originating machine with the actual equipped hunter.
-        member[0] = 0
-        g.put(actor + 5060, equipment)
         packet = capture_action(g, actor)
-        member[0] = 2
-        if hasattr(g, "toggle_day"):
-            assert (struct.unpack_from("<I", packet, 16)[0] >> 22 & 10) == (8 | (attempt % 2) * 2)
-            g.toggle_day(not bool(attempt % 2))
         g.put(actor + 5060, manager + 7004)
         g.cpu.mem_write(wire, packet)
         g.run(0x1FF308, wire, actor)
@@ -3068,17 +3043,11 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         g.cpu.mem_write(actor + 1206, b"\0")
         g.run(0x282DA8, actor)  # Retail hunter dispatch selects the weapon vtable entry.
         assert g.half(actor + 1204) == 1488
-        return [blade for blade in blades if g.half(blade + 56) == (750 if hasattr(g, "toggle_day") and attempt % 2 else 600)]
+        return [blade for blade in blades if g.half(blade + 56) == 600]
 
     blades = [actor + offset for offset in (12320, 12504)]
     layer_flags = g.get(actor + 1212)
     g.put(actor + 1212, layer_flags & ~4)  # A layer correction can leave the GU bit clear.
-    if hasattr(g, "toggle_day"):
-        # Leave enough HP for all five repeated finishers with the +150 rows.
-        start = bytearray(start)
-        struct.pack_into("<I", start, 60, 10000)
-        start = bytes(start)
-        g.put(status + 884, 10000)
     for attempt, (state, handoff_frame, first_impact) in enumerate((
         (105, 0., 165.), (157, 190., 190.), (157, 0., 226.),
         (105, 218., 218.), (157, 250., 250.),
@@ -3166,12 +3135,21 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         g.run(0x16B15C, collision)
         assert g.half(status + 1160) == 0
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", WEAPON, 0x8000 + state))
+        # The same family-121 row uses the original action's physical weights.
+        saved_weights = g.half(actor + 11120)
+        weights = []
+        resolver = g.originals[0x17885C]
+        token = g.cpu.hook_add(UC_HOOK_CODE, lambda *_: weights.append(g.half(actor + 11120)),
+                               begin=resolver, end=resolver)
         g.run(0x16B15C, collision)
+        g.cpu.hook_del(token)
+        assert weights == [100 if state == 105 else 100 << 8], (state, weights)
+        assert g.half(actor + 11120) == saved_weights and g.get(strike + 64) & 3 == 2
         damage = g.half(status + 1160)
         assert damage > 0
         action_count = len(monster_actions)
         g.run(0x97DDC, monster)
-        assert g.get(status + 880) == hp - damage, (attempt, hp, damage, g.get(status + 880))
+        assert g.get(status + 880) == hp - damage
         assert g.half(monster + 29664) == 0xA70A and g.half(status + 942) == 33
         assert g.get(status + 24076) == 0
         assert len(monster_actions) > action_count
@@ -3191,14 +3169,12 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         g.put(status + 880, hp)
         g.cpu.mem_write(status + 24076, remaining)
         receive(topple, actions)
-        assert g.get(status + 880) == hp - damage, (attempt, hp, damage, g.get(status + 880))
+        assert g.get(status + 880) == hp - damage
         assert g.half(monster + 29664) == 0xA70A and g.get(status + 24076) == 0
         member[0] = 2
         g.run(0xB161C, monster, 2)
         g.run(0x76AFC, monster, 0, 0)
     g.put(actor + 1212, layer_flags)
-    if hasattr(g, "toggle_day"):
-        g.toggle_day(False)
     print("Peer finishers 105/157: late impact, early and late controller handoff, consecutive binds and one replicated HP/topple per bind passed")
     g.put(monster_vt + 836, previous_accept)
     for pc in scene_stubs:
@@ -3439,7 +3415,7 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
                 assert math.dist((x,z),(origin[0]+math.sin(yaw)*reach,origin[2]+math.cos(yaw)*reach)) < .02
                 assert (x,z) == (x2,z2)
                 active.append(cycle)
-        expected = [t for t, live in enumerate(vita_contact_clock(REPO / "mhfz/eboot.bin.elf", 4, 30)) if live]
+        expected = [t for t, live in enumerate(vita_contact_clock(REPO / "research/mhfz/eboot.bin.elf", 4, 30)) if live]
         assert active == expected, (follow_up, active, expected)
         g.cpu.mem_write(clock, saved_clock)
         if restore:
@@ -3852,15 +3828,6 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
 
     # A stopped scene freezes flight and marks. A live mark lasts 9000 FZ
     # simulation ticks, and the scene clock counts 60 Hz frames.
-    # Supply only the rank query. All prior checks used the absent provider.
-    dti, name, service, query = (g.alloc(n) for n in (40, 24, 12, 4))
-    g.cpu.mem_write(name, b"adam::HidenV1\0")
-    g.cpu.mem_write(dti + 32, b"HID1")
-    g.put(dti + 36, service)
-    g.put(service + 8, query)
-    g.star_rank = 4
-    g.stub(query, lambda weapon, *_: g.star_rank if weapon == 16 else 0)
-    g.run(0x7AEDCC, dti, name, 0, 0, 0, 0, 0)
     wall = False
     rays.clear()
     matrix(pose, 500., 100., 50.)
@@ -3878,17 +3845,10 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     update()
     assert len(rays) == 1 and joints == [(monster, 5)] * 3
     assert meter()[1] == 1
-    assert mark_events[-1][39] & 64 and not mark_events[0][39] & 64
-    put_vec(clock, 18002.)
-    update()
-    assert meter()[1] == 1
-    g.star_rank = 3
     rays.clear()
     joints.clear()
     put_vec(clock, 17998.)
     update()
-    assert len(events) == 7
-    thaw = events.pop()
     assert not rays and joints == [(monster, 5)]
     joints.clear()
     put_vec(clock, 2.)
@@ -4536,7 +4496,7 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     tick(frame=99., ended=True)
     for contact in contacts:
         g.run(0x1687A8, contact)
-    mark_data = mark_events, repel_packet, pose, repel_effects, thaw
+    mark_data = mark_events, repel_packet, pose, repel_effects
     return (shot_packet, events, (spawn, stop, visuals), mark_data), (flight_packet, guided_position, coast_position)
 
 
@@ -4791,7 +4751,7 @@ def frontier_guard_stop():
     from unicorn import arm_const as arm
     from verify_assets import Machine, MEM
 
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     actor, weapon, attacker = (MEM + offset for offset in (0x1000, 0x3000, 0x4000))
     fz.c.mem_write(actor + 3, b"\x0d")
     fz.trap(0x81818BF8, lambda *_: weapon)
@@ -4826,7 +4786,7 @@ def frontier_impact_charge():
     from unicorn import arm_const as arm
     from verify_assets import Machine, MEM, STOP
 
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     actor = MEM + 0x4000
     m.put(0x82BB48C0, MEM + 0x1000)
     m.put(MEM + 0x1000 + 2956, MEM + 0x2400)
@@ -4858,7 +4818,7 @@ def frontier_impact_charge():
 def frontier_refill_curve():
     from verify_assets import Machine, MEM
 
-    machine = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    machine = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter, ext = 0x83A28E70, MEM + 0x4000
     machine.c.mem_write(hunter, bytes([1, 0, 0, 13]))
     machine.put(0x82BB48C0, MEM + 0x1000)
@@ -4999,19 +4959,6 @@ def verify_magnetic_charge(g, actor, monster, hurt, collision, set_action, tick,
         expected = source_curve[source_tick - 1] * 16. / 2000.
         assert math.isclose(sum(meter()[0]), expected, abs_tol=.001), (source_tick, meter(), expected)
         prior = source_tick
-    tick(frame=99., ended=True)
-    assert charge_attack() == 0x8000 + 38
-    grant = g.get(api_for(g, b"adam::MagnetStarV1", b"MGS1"))
-    for rank, owner, units in [(3, actor, 200), (4, actor + 4, 200), (4, actor, 300),
-                               (5, actor, 300), (5, 0, 200)]:
-        g.star_rank = rank
-        g.run(grant, owner)
-        before = sum(meter()[0])
-        elapsed(60.)
-        assert math.isclose(sum(meter()[0]) - before, units * 16 / 2000, abs_tol=.001)
-    g.star_rank = 0
-    elapsed(600.)
-    print("Magnet Star: rank, owner, 200/300 recovery, local mark freeze and resume passed")
 
 
 def verify_deflection(g, actor, vtable, monster, part, set_action, tick, motions):

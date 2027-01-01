@@ -12,7 +12,7 @@ NS = int.from_bytes(b"FSK1", "little")
 EVENT = struct.Struct("<3ffIHBBBBBBII")
 BLUE = (64, 159, 255)
 LABELS = {k: f"{name}##{NS:08x}:{k:x}" for k, name in (
-    (522, "怪奇追伤"), (525, "剑神 第二击"), (518, "反射"))}
+    (522, "怪奇追伤"), (525, "剑神 第二击"), (518, "反射"), (480, "巧流"))}
 
 
 def prepare(g, path, reverse):
@@ -159,7 +159,18 @@ def verify(args):
     def single(g, *_):
         menu.set_kenshin(g, False)
 
+    def adaptive(g, hit, zone):
+        import adapt
+        adapt.configure(g, 1, 0)
+        adapt.write(g, g.actor + 5078, "h", 100)
+        adapt.write(g, g.actor + 11120, "BB", 100, 0)
+        adapt.write(g, zone, "3B", 30, 60, 50)
+        g.put(hit + 64, 0x102)
+
     for reverse in (False, True):
+        run((False, 0, 0, 0, (45, 9)), [(45, 0), (9, 0)], adaptive, reverse, hz=43,
+            network=bool(args.recomp), merged=(525,) if reverse else (),
+            rows=[(54, 0)] if reverse else None)
         both = run(None, [(31, 0), (6, 0)], reverse=reverse)
         assert run(None, [(31, 0), (6, 0)], reverse=reverse, disabled=525) < both
         run(poison, [(26, 43), (5, 1)], reverse=reverse)
@@ -221,4 +232,12 @@ def verify(args):
     reports = listen(g)
     hit.verify(g)
     assert not reports, reports
-    print("MHGU Utilities: separate/merged E525 and E522, E518, HUD, both load orders and fallback passed")
+    import evasion
+    for visible in (True, False):
+        g = start(args.sdk, utilities=args.utilities, sdk_hook=sdk_hook, reverse=visible)
+        if not visible:
+            menu.preference(g, "巧流", "伤害显示", "开", "关")
+        reports = listen(g)
+        evasion.counter(g)
+        assert [(r[4],*r[12:]) for r in reports] == ([(39, NS, 480)] if visible else []), reports
+    print("MHGU Utilities: separate/merged E525 and E522, E518, E480, HUD, both load orders and fallback passed")

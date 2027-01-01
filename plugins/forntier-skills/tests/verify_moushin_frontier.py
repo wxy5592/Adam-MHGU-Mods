@@ -8,7 +8,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_lion_frontier import machine, ELF, HUNTER, WORLD, STOP, DATA, load_dat
 
 
-def main(path, dat):
+def pc_rise(effect):
+    # Reuse the independent PAC/JKR reader, not the effect converter.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "paired-weapons/tests"))
+    from azure_pc import EFFECT, jkr, member, short, unpack
+    raw = effect.read_bytes()
+    assert sha256(raw).hexdigest() == EFFECT
+    banks = jkr(member(raw, 18))
+    assert unpack("<HH", member(banks, 0), 4 + 13 * 4) == (1, 3017)
+    bank = member(banks, 14)
+    assert unpack("<7H", bank) == (4, 145, 165, 281, 35, 109, 3)
+    for i, selector, definition, delay, scale in (
+        (88, 22, 43, 0, .25), (143, 32, 43, 0, .7),
+        (144, 32, 80, 0, 1.), (141, 31, 80, 10, .35),
+    ):
+        row = 28 + 112 * i
+        assert unpack("<3H", bank, row + 76) == (definition, delay, selector)
+        assert all(abs(v - scale) < 1e-6 for v in unpack("<3f", bank, row + 48))
+    colors = 28 + 145 * 112 + 165 * 24
+    layer = colors + 281 * 16 + 35 * 16 + 108 * 56
+    assert unpack("<H2xIH", bank, layer + 4) == (80, 182, 20)
+    assert short(bank, layer + 32) == 95
+    keys = [bank[p+8:p+12] for p in range(colors, colors + 281 * 16, 16) if bank[p+6] == 95]
+    assert keys == [bytes((255, 90, 90, 255))]
+    print("PC 3017: stage 2/3 scale, m182, red colour key and 0/10 frame delays passed")
+
+
+def main(path, dat, effect=None):
+    if effect is not None:
+        pc_rise(effect)
     elf = path.read_bytes()
     assert sha256(elf).hexdigest() == ELF
     vm = machine(elf)
@@ -99,6 +127,77 @@ def main(path, dat):
     run(0x817C7F46)
     check(0,0)
     print("Vita E516 and PC tables: 14 rows, Z026/Q028, stamina, FX, cap, 901 ticks and reset passed")
+
+    # F1548 calls this separate cap setter. Keep the real E516 stage query
+    # and Q028 gate, fixing local ownership and unrelated protections only.
+    active, boost = True, True
+    put(HUNTER + 2932, "H", 0)
+    stub(0x8182B03C, lambda *_: 1)
+    for addr in (0x8181D906, 0x82018E7E):
+        stub(addr, lambda *_: 0)
+    for delta, stage, expected in [(0, 0, 75), (100000, 2, 75), (100000, 3, 450), (0, 0, 75)]:
+        if delta:
+            run(0x81811F0E, delta)
+        else:
+            run(0x817C7F46)
+        assert run(0x817CBDC2) == stage
+        put(HUNTER + 2858, "H", 450)
+        put(HUNTER + 2044, "H", 450)
+        run(0x81843FDC, -450)
+        assert get(HUNTER + 2858, "H") == get(HUNTER + 2044, "H") == (expected,)
+    print("Vita F1548 cap setter: stage 3 protection and post-reset clamp passed")
+
+    # PC E388 is type 5, key 3 (816C7D3A). Replay the crystal branch of
+    # 81743CF4, fixing only its two immunity queries. The status buildup
+    # precedes the -375 call and must still happen under Dash or E516.
+    assert get(combos + 48 * 28, "7I") == (388, 5, 3, 0, 0, 0, 0)
+    stub(0x816C7DBA, lambda a, key: int(key == 3 and resistant))
+    stub(0x81817AD2, lambda *_: 0)
+    for boost, points, stage in ((False, 100000, 2), (True, 2000, 1), (True, 100000, 2),
+                                 (True, 199999, 2), (True, 200000, 3)):
+        run(0x817C7F46)
+        run(0x81811F0E, points)
+        assert run(0x817CBDC2) == stage
+        for dash in (0, 1):
+            put(HUNTER + 2932, "H", dash)
+            protected = stage == 3 or dash > 0
+            # Real local stamina bar, including the warning before the E516
+            # query. At clock zero the Dash and warning colours are fixed.
+            put(0x83A8F6E4, "H", 0)
+            for stamina in (75, 76, 450):
+                put(HUNTER + 2044, "H", stamina)
+                vm.reg_write(arm.UC_ARM_REG_R5, 0xFF123456)
+                vm.reg_write(arm.UC_ARM_REG_R9, HUNTER)
+                vm.reg_write(arm.UC_ARM_REG_SP, STOP - 256)
+                vm.emu_start(0x81778E35, 0x81778EB0, count=5000)
+                assert vm.reg_read(arm.UC_ARM_REG_PC) == 0x81778EB0
+                color = vm.reg_read(arm.UC_ARM_REG_R0)
+                expect = 0xFFFF4040 if stamina <= 75 else 0xFFE7E79F if protected else 0xFF123456
+                assert color == expect, (stage, dash, stamina, hex(color))
+            for resistant in (False, True):
+                put(HUNTER + 2858, "H", 450)
+                put(HUNTER + 2044, "H", 450)
+                put(HUNTER + 3228, "H", 0)
+                put(HUNTER + 3232, "H", 45)
+                vm.reg_write(arm.UC_ARM_REG_R6, HUNTER)
+                vm.reg_write(arm.UC_ARM_REG_SP, STOP - 16)
+                vm.emu_start(0x8174426B, 0x817442A0, count=2000)
+                assert vm.reg_read(arm.UC_ARM_REG_PC) == 0x817442A0
+                assert get(HUNTER + 3228, "H") == (0 if resistant else 45,)
+                cap = 450 if protected or resistant else 75
+                assert get(HUNTER + 2858, "H") == get(HUNTER + 2044, "H") == (cap,)
+
+            # F1548, periodic loss and a positive cap gain. The latter must
+            # go through without granting any additional current stamina.
+            for delta in (-450, -75, 75):
+                put(HUNTER + 2858, "H", 300)
+                put(HUNTER + 2044, "H", 300)
+                run(0x81843FDC, delta)
+                cap = 300 if protected and delta < 0 else max(75, 300 + delta)
+                assert get(HUNTER + 2858, "H") == (cap,)
+                assert get(HUNTER + 2044, "H") == (min(300, cap),)
+    print("Vita E516 HUD: 75/76 warning, 199999/200000, Q028 and Dash colour passed")
+    print("Vita E516 crystal buildup, E388, Dash, stage gates, drug, decay and cap gains passed")
 
 
 if __name__=="__main__":

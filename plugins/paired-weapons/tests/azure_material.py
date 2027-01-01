@@ -125,18 +125,17 @@ def draw_layers(args, layers, reverse):
                 assert packet.blend == (6 if slot == 1 else 0)
                 assert packet.alpha <= 254 and packet.category == 0, (i, age, packet)
                 assert all(math.isfinite(v) for v in packet.position)
-                # 05's shared C90380 wrapper applies 7/10 to additive RGB,
-                # without scaling alpha or the reverse-subtract tint.
+                # C90380 preserves the sampled RGB in either registration order.
                 if slot == 1:
                     assert packet.rgb == (255, 255, 0)
                 else:
-                    assert packet.rgb[2] == 179, (i, age, packet)
+                    assert packet.rgb[2] == 255, (i, age, packet)
                     u, v = ((0, 1/240), None, (0, 1/120), (-1/160, 0), (-1/480, 0))[slot]
                     ages = range(age % 42, min(age+1, 60 if slot == 0 else 64), 42)
                     assert any(math.dist(packet.uv, (u*t, v*t)) < 1e-5 for t in ages), (i, age, packet)
             if slot >= 2 and age >= 16:
                 assert sum(d.alpha for d in draws) >= 254, (i, age, draws)
-    print(f"Azure SDK/05/07: RGB gain, UV, overlapping draws and depth targets passed (reverse={reverse})")
+    print(f"Azure SDK/05/07: original RGB, UV, overlapping draws and depth targets passed (reverse={reverse})")
 
 
 if __name__ == "__main__":

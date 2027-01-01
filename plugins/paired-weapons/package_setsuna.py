@@ -1,4 +1,4 @@
-"""Bundle the three Setsuna dependencies without enabling the full skills plugin."""
+"""Historical standalone Setsuna bundle only. The split release ships these components separately."""
 import re
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
@@ -10,7 +10,7 @@ VERSION = re.search(r'^version = "([0-9.]+)"', (ROOT / "Cargo.toml").read_text(e
 OUT = ROOT / "dist/刹那/Adam-012"
 WEAPONS = ROOT / f"dist/发布/v{VERSION}-Adam-012"
 BUNDLE = OUT / f"刹那之守护-配套整合版-v{VERSION}.zip"
-INSTRUCTIONS = """本包包含 Adam-1-武器公共组件、Adam-2-武器纹章和 Adam-1-战斗组件，可独立使用刹那之守护。
+INSTRUCTIONS = """历史独立整合包，仅供旧版兼容核对。正式分目录版请使用随包组件和推荐加载顺序。\n本包包含 Adam-1-武器公共组件、Adam-2-武器纹章和 Adam-1-战斗组件，可独立使用刹那之守护。
 请先安装 Forge、标准版 0-mhgu-sdk 和 Adam-0-SDK。退出游戏，备份旧版武器风味强化、
 旧双持和旧技能插件到 mods 之外，保留存档和角色配置，再将包内 mods 合并到游戏根目录。
 已安装同版三个组件的玩家无需重复安装。另需边境技能菜单时再装同版 Adam-2-边境技能。

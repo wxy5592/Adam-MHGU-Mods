@@ -26,6 +26,58 @@ fn hand(actor: u32, contact: u32) -> Option<usize> {
         .position(|&off| contact.wrapping_sub(actor) == off)
 }
 
+// 2B76CC selects weapon attributes before the GU ailment roll. A zero ailment
+// bitfield alone cannot tell a failed roll from a non-elemental attack.
+#[derive(Clone, Copy)]
+struct WeaponContact {
+    actor: u32,
+    serial: u16,
+    enabled: bool,
+}
+
+static CONTACTS: Shared<[[Option<WeaponContact>; 2]; 4]> = Shared::new([[None; 2]; 4]);
+
+unsafe fn contact_key(actor: u32, hit: u32) -> Option<(usize, usize, u16)> {
+    let hand = hand(actor, hit)?;
+    if actor == 0 || hit == 0 {
+        return None;
+    }
+    unsafe {
+        let slot = *((actor + 4177) as *const u8) as usize;
+        if slot >= 4 || *((hit + 16) as *const u8) != 0 || *((hit + 12) as *const u32) != actor {
+            return None;
+        }
+        Some((slot, hand, *((hit + 52) as *const u16)))
+    }
+}
+
+unsafe extern "C" fn eligible(actor: u32, hit: u32) -> u32 {
+    let Some((slot, hand, serial)) = (unsafe { contact_key(actor, hit) }) else {
+        return 0;
+    };
+    match CONTACTS.with(|all| all[slot][hand]) {
+        Some(c) if c.actor == actor && c.serial == serial => if c.enabled { 1 } else { 2 },
+        _ => 0,
+    }
+}
+
+#[repr(C)]
+struct ElementStats {
+    adjust: unsafe extern "C" fn(u32, u16, u16) -> u16,
+    eligible: unsafe extern "C" fn(u32, u32) -> u32,
+}
+
+pub(super) unsafe fn publish_elements() {
+    static API: ElementStats = ElementStats {
+        adjust: super::super::lion::adjusted_element,
+        eligible,
+    };
+    let tag = u32::from_le_bytes(*b"EST1");
+    if !unsafe { mhgu_sdk::service::publish(c"adam::ElementStatsV1", tag, &API) } {
+        forge::log::prelude::warn!("frontier-combat: duplicate ElementStatsV1 provider");
+    }
+}
+
 unsafe fn phial_bits(actor: u32) -> Option<u32> {
     unsafe {
         if !hunter::is_quest(actor)
@@ -104,6 +156,15 @@ pub(super) unsafe extern "C" fn attack(actor: u32, contact: u32, row: u32, flags
             flags
         };
         let result = original(actor, contact, row, native_flags);
+        if let Some((owner, hand, serial)) = contact_key(actor, contact) {
+            let entry = WeaponContact {
+                actor,
+                serial,
+                // 0x20000 suppresses the phial alone, not the base attribute.
+                enabled: flags & 2 != 0 && flags & (0x40 | 0x800) == 0,
+            };
+            CONTACTS.with(|all| all[owner][hand] = Some(entry));
+        }
         if let Some(slot) = slot {
             let applied = bits
                 .filter(|&b| *((contact + 72) as *const u32) == b)

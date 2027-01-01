@@ -2,9 +2,15 @@
 use core::ffi::CStr;
 
 mod components;
+pub(crate) mod direct;
 mod equipment;
 pub(crate) use equipment::can_promote_guard;
 mod events;
+pub(crate) use events::hammer_contact;
+#[cfg(skill_fx)]
+pub(crate) mod preload;
+#[cfg(skill_fx)]
+pub(crate) mod hud;
 
 #[cfg(skill_fx)]
 pub(crate) fn peer_slot(effect: u16) -> Option<usize> {
@@ -94,9 +100,59 @@ const fn gu_id(id: u16) -> u16 {
 pub(crate) mod levels;
 pub(crate) mod encourage;
 pub(crate) mod hiden;
+// GU can stop collision passes during return and reuse all Owner addresses on
+// the next departure. Never refresh a retiring hunter through a cached pointer.
+pub(crate) fn observe_quest() {
+    use mhgu_sdk::scene::Scene;
+    #[cfg(feature = "direct-test")]
+    let test_running = lion::running() || thunder::running();
+    #[cfg(not(feature = "direct-test"))]
+    let test_running = false;
+    if !moushin::running() && !kougeki::running() && !kouryu::running()
+        && !shifuku::running() && !makunashi::running() && !vampire::running()
+        && !ammo_save::running() && !gap::running() && !steady_shot::running()
+        && !events::party::FLAME.running() && !test_running
+    {
+        return;
+    }
+    let left = match Scene::current() {
+        Some(Scene::Quest(_)) => false,
+        Some(Scene::Village(_) | Scene::Lobby(_)) => true,
+        // A transient scene gap during an area change can keep the descriptor.
+        _ => !Scene::has_quest_data(),
+    };
+    if left {
+        #[cfg(feature = "direct-test")]
+        {
+            lion::reset();
+            thunder::reset();
+        }
+        moushin::reset();
+        kougeki::reset();
+        kouryu::changed();
+        shifuku::reset();
+        makunashi::reset();
+        vampire::reset();
+        ammo_save::reset();
+        steady_shot::reset();
+        gap::reset();
+        events::party::FLAME.reset();
+    }
+}
+
+#[cfg(skill_fx)]
+mod ranged_fx;
+
 // Skill registry
+mod adapt;
 mod batsunou;
 mod charge_power;
+mod encho;
+pub(crate) mod shifuku;
+pub(crate) mod makunashi;
+pub(crate) mod vampire;
+pub(crate) mod ammo_save;
+mod gap;
 
 // Optional state restrictions on direct parent -> child grants.
 const CHILD_STATES: &[(u16, u16, graph::Stance)] = batsunou::STATES;
@@ -110,12 +166,16 @@ mod kenshin;
 mod lion;
 pub(crate) mod moushin;
 mod thunder;
+mod evasion;
+pub(crate) mod kougeki;
+pub(crate) mod kouryu;
 
 // A conditional parent gates its descendants only. Its own events still run to charge it.
 const TIMED_PARENT: Option<(u16, fn() -> bool)> = Some((494, thunder::charged));
 pub(crate) mod katsu;
 mod reflect;
 mod setsuna;
+mod steady_shot;
 mod shuren;
 mod udeki;
 mod zetsurin;
@@ -168,12 +228,44 @@ const COMMON: &[Skill] = &[
     shuren::MARTIAL,
     lion::SKILL,
     moushin::SKILL,
+    kouryu::SKILL,
+    adapt::ONE,
+    adapt::TWO,
+    kougeki::SKILL,
     thunder::SKILL,
     thunder::DISTANCE,
     immunity::NORMAL,
     garou::SKILL,
     futai::SKILL,
     futai::HEROICS,
+    futai::HEROICS_ONE,
+    encho::FIRST,
+    encho::SECOND,
+    encho::BOMBER,
+    encho::KING,
+    encho::GOD,
+    encho::HEAT,
+    encho::SUMMER,
+    encho::GROUND_SMALL,
+    encho::GROUND_LARGE,
+    encho::FIRE_SMALL,
+    encho::FIRE_LARGE,
+    encho::RESIST20,
+    encho::RESIST30,
+    shifuku::SKILL,
+    makunashi::SKILL,
+    ammo_save::SKILLS[0],
+    ammo_save::SKILLS[1],
+    steady_shot::FIRST,
+    steady_shot::SECOND,
+    steady_shot::THIRD,
+    steady_shot::SMALL,
+    steady_shot::MEDIUM,
+    steady_shot::LARGE,
+    steady_shot::LOAD,
+    gap::SKILL,
+    vampire::ONE,
+    vampire::TWO,
     gouhou::SKILL,
     immunity::SKILL,
     shuren::SKILL,
@@ -222,9 +314,19 @@ pub(crate) const MENU: &[MenuEntry] = &menu_order([
     reflect::MENU,
     lion::MENU,
     moushin::MENU,
+    kouryu::MENU,
+    adapt::MENU,
+    kougeki::MENU,
     thunder::MENU,
     garou::MENU,
     futai::MENU,
+    encho::MENU,
+    shifuku::MENU,
+    makunashi::MENU,
+    ammo_save::MENU,
+    steady_shot::MENU,
+    gap::MENU,
+    vampire::MENU,
     gouhou::MENU,
     immunity::MENU,
     shuren::MENU,
@@ -306,7 +408,7 @@ const fn menu_order<const N: usize>(mut rows: [MenuEntry; N]) -> [MenuEntry; N] 
         assert!(!visible[node], "duplicate menu effect ID");
         visible[node] = true;
         assert!(skill.bit < levels::START, "skill bit outside FSK1");
-        assert!(skill.bit < crate::menu::HIDEN_FIELDS && !matches!(skill.bit, 18..=31), "reserved hiden bit");
+        assert!(skill.bit < crate::menu::STEADY_FIELDS && !matches!(skill.bit, 18..=31), "reserved hiden bit");
         assert!(!used[skill.bit], "duplicate skill bit");
         used[skill.bit] = true;
         assert!(!skill.name.to_bytes().is_empty(), "empty skill name");
@@ -333,6 +435,7 @@ const fn menu_order<const N: usize>(mut rows: [MenuEntry; N]) -> [MenuEntry; N] 
 }
 
 mod graph;
+mod hearing;
 use graph::GRAPH;
 
 // Lifecycle listeners still receive cleanup and remote events while off.
@@ -341,6 +444,14 @@ fn provided(node: usize, ready: u64, active_only: bool) -> bool {
 }
 
 fn provided_with(
+    node: usize, ready: u64, active_only: bool, selected: &core::cell::OnceCell<Option<usize>>,
+) -> bool {
+    grant_path::<true>(node, ready, active_only, selected)
+}
+
+// Read-only consumers can query the same active graph, including Hiden,
+// before promotions. Combat events continue to use the promoted path.
+fn grant_path<const PROMOTE: bool>(
     node: usize, ready: u64, active_only: bool, selected: &core::cell::OnceCell<Option<usize>>,
 ) -> bool {
     // E518 owns pending attacks for both effects. Grant its lifecycle
@@ -379,6 +490,9 @@ fn provided_with(
         if graph::matches_stance(GRAPH.provides[i][node]) {
             return true;
         }
+        if !PROMOTE {
+            continue;
+        }
         let parent = GRAPH.promoted[i][node] as usize;
         if parent != 0 && graph::matches_stance(GRAPH.provides[i][parent - 1]) {
             let mut e = NODES[parent - 1].effect_id;
@@ -402,10 +516,19 @@ impl MenuEntry {
     // Gate each menu source, never a shared child or a character's saved bit.
     // E522 can still enhance status rounds and coatings on ranged weapons.
     pub(crate) fn restriction(&self) -> Option<&'static CStr> {
+        if matches!(self.effect_id, 483..=485) && !steady_shot::available() {
+            return Some(c"仅限轻弩、重弩、弓、铳枪和盾斧。\r\n灰色表示当前无法发动，保留原设置。");
+        }
+        if matches!(self.effect_id, 453 | 454 | 523) && !equipment::local_ranged() {
+            return Some(c"仅限轻弩、重弩和弓。\r\n灰色表示当前无法发动，保留原设置。");
+        }
+        if self.effect_id == 514 && !shifuku::eligible() {
+            return Some(c"仅限能防御或化解的近战武器。\r\n勇气双刀GP也有效，换武器保留设置。");
+        }
         if matches!(self.effect_id, 455 | 456) && !equipment::can_charge() {
             return Some(c"仅限有对应蓄力攻击的武器。\r\n灰色表示当前无法发动，保留原设置。");
         }
-        if matches!(self.effect_id, 402..=404 | 518 | 492 | 493 | 525) && !equipment::local_blade()
+        if matches!(self.effect_id, 402..=404 | 480 | 518 | 492 | 493 | 525) && !equipment::local_blade()
         {
             Some(c"仅限有斩味的近战武器。\r\n灰色表示当前无法发动，保留原设置。")
         } else {
@@ -425,6 +548,8 @@ pub(crate) fn active_states() -> [bool; NODES.len()] {
 }
 
 pub(crate) fn changed(before: [bool; NODES.len()]) {
+    #[cfg(skill_fx)]
+    preload::invalidate();
     let after = active_states();
     for (i, skill) in NODES.iter().enumerate() {
         if before[i] != after[i]
@@ -435,6 +560,7 @@ pub(crate) fn changed(before: [bool; NODES.len()]) {
     }
     hiden::observe();
     equipment::finish_changes();
+    steady_shot::finish_changes();
 }
 
 pub(crate) unsafe fn install() {
@@ -442,12 +568,44 @@ pub(crate) unsafe fn install() {
     #[cfg(skill_fx)]
     mhgu_sdk::equipment_effect::when_ready(bind_models);
     if crate::jewel_only() { return; }
+    #[cfg(skill_fx)]
+    unsafe { hud::bind() };
     unsafe { hiden::publish() };
+    unsafe { hearing::publish() };
+    extern "C" fn gap_charged() -> bool {
+        gap::charged()
+    }
+    use mhfz_sdk::flavor::light::Gap;
+    static GAP: Gap = Gap(gap_charged);
+    if !unsafe { GAP.publish() } {
+        forge::log::prelude::warn!("skills: duplicate RangedGapV1 service");
+    }
+    use mhfz_sdk::combat::gunlance;
+    unsafe extern "C" fn flame(actor: u32) -> u32 {
+        unsafe { encho::level(actor) }
+    }
+    static FLAME: gunlance::Flame = gunlance::Flame(flame);
+    if !unsafe { gunlance::publish_flame(&FLAME) } {
+        forge::log::prelude::warn!("skills: duplicate FlameV1 service");
+    }
+    install_nodes(0);
+}
+
+fn install_nodes(previous: u64) {
+    let ready = events::ready();
     for (node, skill) in NODES.iter().enumerate() {
         if let Some(init) = skill.install
-            && provided(node, events::ready(), false)
+            && provided(node, ready, false)
+            && (previous == 0 || !provided(node, previous, false))
         {
             unsafe { init() };
         }
+    }
+}
+
+pub(crate) fn finish_queries() {
+    let previous = events::ready();
+    if events::finish_queries() {
+        install_nodes(previous);
     }
 }

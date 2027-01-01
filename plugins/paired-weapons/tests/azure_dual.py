@@ -10,8 +10,9 @@ from unicorn import UC_HOOK_CODE
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from azure_sdk import use_sdk
-from verify_menu import BASE, SITES
+from unittest.mock import patch
+from azure_sdk import selected_styles, use_sdk
+from verify_menu import BASE, SITES, active_sites
 sys.path.insert(0, str(ROOT.parent / "dual-blades-extreme/tests"))
 from verify_polish import Machine, network_scene, style, symbols
 from azure_source import verify, load_dat
@@ -79,8 +80,9 @@ def install_pair(g, sym, actor, eq):
 
 
 def run(live):
-    g, _, _, _, _, packet, actor, peer, _, sender, target = network_scene(
-        11, "dual-blades-extreme", 0x174F2B4)
+    with patch("verify_gs_db_multiplayer.character_save", selected_styles):
+        g, _, _, _, _, packet, actor, peer, _, sender, target = network_scene(
+            11, "dual-blades-extreme", 0x174F2B4)
     monster, status, collision, _ = target
     eq = g.get(actor + 5060)
     stock = g.get(actor + 12700)
@@ -128,7 +130,7 @@ def run(live):
             if fn in ex:
                 g.run(ex[fn], style.MANAGER)
         sym = dict(symbols(ROOT / "target/armv7a-none-eabi/release/libpaired_weapons.so", BASE))
-        assert SITES <= set(g.hooks) and not g.run(sym["azure_level"], actor)
+        assert active_sites(g) <= set(g.hooks) and not g.run(sym["azure_level"], actor)
         pc = g.originals[0x16C0C8]
         g.cpu.hook_add(UC_HOOK_CODE, lambda *_: seen.append(g.half(gear + 800)), begin=pc, end=pc)
 
